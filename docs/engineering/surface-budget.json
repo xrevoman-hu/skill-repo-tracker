@@ -2252,6 +2252,11 @@
         "purpose": "ADR 0010: Create the private bounded local endpoint, hold its single-host lock, and remove only its stale owned socket after acquiring the lock."
       },
       {
+        "id": "src-tauri/src/credential_ipc.rs:libc::flock:drop#1",
+        "status": "active",
+        "purpose": "Release the acquired single-host lock on endpoint shutdown or a failed bind even when a child briefly holds a duplicate descriptor (ADR 0010, ADR 0017)."
+      },
+      {
         "id": "src-tauri/src/credential_ipc.rs:fs::remove_file:drop#1",
         "status": "active",
         "purpose": "ADR 0010: Remove only the endpoint whose device and inode still match the current host."
@@ -3190,8 +3195,9 @@
     "runtimeInputs": [
       {
         "id": "rust:src-tauri/src/agent.rs:std::env::current_exe:<current-executable>#1",
-        "status": "active",
-        "purpose": "Construct a copyable local STDIO guide for the exact running application (ADR 0017)."
+        "status": "retiring",
+        "purpose": "Construct a copyable local STDIO guide for the exact running application (ADR 0017).",
+        "retirementReason": "Both connection scopes use the existing verified executable path in credential_commands. The workspace session no longer generates guides."
       },
       {
         "id": "frontend:src/App.tsx:query:demo#1",

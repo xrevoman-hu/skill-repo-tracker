@@ -400,7 +400,7 @@ describe("maintenance embedded in credential settings", () => {
       if (request.action === "change_password") { current = { ...current, locked: true }; return current; }
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} />);
     const maintenance = screen.getByText("Password, backups and access code");
     expect(maintenance.closest("details")).not.toHaveAttribute("open");
     await user.click(maintenance);

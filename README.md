@@ -59,7 +59,7 @@ Skill Repo Tracker 的做法是：所有 Skill 先进入一个独立主库，再
 
 - GitHub 和仓库共用备注，先写后追踪也会保留。在这两页与技能页的详情中用「AI 备注」单独起草或重写。页头批量操作只补空白，每次最多 20 项，预览后保存。
 - 在设置 → AI 备注中配置 DeepSeek 官方 API 和写作提示词。默认 Flash，思考开启、等级高。密钥在系统钥匙串，模型和写作偏好保存在本机 SQLite。只有主动测试或生成时才调用，可能产生费用。
-- 需要 Agent 直接处理工作区时，在设置中允许本次访问。凭据授权独立。见[工作区指南](docs/workspace-agent.md)、[产品需求与验收条件](docs/PRD/产品需求.md)和[版本说明](docs/releases/v1.5.0.md)。
+- 在“设置 → Agent 接入 → 接入说明”或凭据页选择“仅接入凭据库”或“同时接入全部能力”。选全部时一次复制两项服务配置。工作区和凭据库分别授权。见[接入指南](docs/workspace-agent.md)、[产品需求与验收条件](docs/PRD/产品需求.md)和[版本说明](docs/releases/v1.5.0.md)。
 - Antigravity App 和 IDE 共用一个目标。原 Gemini 选项已移除，旧副本保留。升级后请按需勾选并保存新目标。
 
 ### v1.4.0：本地凭据库
@@ -232,7 +232,7 @@ Instead of treating Claude Code, Codex, Antigravity App / IDE, OpenCode, OpenCla
 
 The source tree targets the `v1.5.0` candidate for Apple Silicon, macOS 12+. The published download above remains v1.4.2.
 
-In 1.5.0, configure DeepSeek Flash and a writing prompt in Settings to review Chinese drafts. Single-item actions can rewrite a note. Batches skip existing notes and send at most 20 items per request. The key stays in Keychain. Enable [workspace MCP](docs/workspace-agent.md) separately for each desktop session. Credential sharing remains independent.
+In 1.5.0, configure DeepSeek Flash and a writing prompt in Settings to review Chinese drafts. Single-item actions can rewrite a note. Batches skip existing notes and send at most 20 items per request. The key stays in Keychain. Under Settings → Agent access → Connection guide, choose Credential vault only or All capabilities. The latter includes both services in one guide. Enable [workspace MCP](docs/workspace-agent.md) separately for each desktop session. Credential sharing remains independent.
 
 ### v1.4.0: local credential vault
 

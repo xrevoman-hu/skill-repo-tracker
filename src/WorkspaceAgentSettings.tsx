@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Modal } from "./UiPrimitives";
-import type { CredentialAgentClient } from "./credentialTypes";
+import { CredentialAgentGuide } from "./CredentialAgentGuide";
+import type { CredentialTransport } from "./credentialTypes";
 import type { WorkspaceAgentRequest, WorkspaceSession } from "./workspaceAgent";
 
 type Operation = WorkspaceAgentRequest["action"] | "refresh";
 type Props = {
   language: string;
   demo: boolean;
+  transport: CredentialTransport;
   access: {
     changed?: boolean;
     session?: WorkspaceSession;
@@ -15,20 +17,12 @@ type Props = {
   };
 };
 
-const clients: Record<CredentialAgentClient, string> = {
-  codex: "Codex",
-  claude_code: "Claude Code",
-  workbuddy: "WorkBuddy",
-  deepseek_harness: "DeepSeek Harness",
-  generic: "Generic MCP",
-};
-
-export function WorkspaceAgentSettings({ language, demo, access }: Props) {
+export function WorkspaceAgentSettings({ language, demo, access, transport }: Props) {
   const zh = language === "zh";
   const session = demo ? undefined : access.session;
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [pending, setPending] = useState<Operation | null>(null);
-  const [client, setClient] = useState<CredentialAgentClient>("codex");
+  const [showGuide, setShowGuide] = useState(false);
   const [confirm, setConfirm] = useState<"enable" | "refresh" | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -55,23 +49,14 @@ export function WorkspaceAgentSettings({ language, demo, access }: Props) {
         if (active()) setMessage(zh ? "已重新读取应用数据。" : "App data reloaded.");
         return;
       }
-      const result = await session(action === "guide" ? { action, client } : { action });
+      const result = await session({ action });
       if (!active()) return;
       if (typeof result?.enabled !== "boolean") throw new Error();
       setEnabled(result.enabled);
-      if (action === "guide") {
-        if (!result.guide?.trim()) throw new Error();
-        await access.copyText(result.guide);
-        if (active()) setMessage(zh
-          ? "已复制工作区接入说明。请在客户端完成配置并检查连接。"
-          : "Workspace guide copied. Configure and verify the connection in the client.");
-      }
     } catch {
       if (!active()) return;
       if (action === "refresh") {
         setError(zh ? "未能刷新应用数据，请重试。" : "App data could not be reloaded. Retry.");
-      } else if (action === "guide") {
-        setError(zh ? "未能生成或复制工作区接入说明。" : "Could not generate or copy the workspace guide.");
       } else {
         setEnabled(null);
         setError(zh
@@ -83,7 +68,7 @@ export function WorkspaceAgentSettings({ language, demo, access }: Props) {
     }
   }
 
-  const title = zh ? "本机工作区 MCP" : "Local workspace MCP";
+  const title = zh ? "Agent 接入" : "Agent access";
   const scope = zh
     ? "开启后，同一系统用户下任何能启动本应用的本机进程都能通过本应用读写提示词和备注、安装和同步技能、操作 GitHub。敏感操作另需确认，凭据访问单独授权。"
     : "Any local process running as your OS user that can launch this app can use it to read and edit prompts and notes, install and sync Skills, and operate GitHub. Sensitive actions require confirmation. Vault access is separate.";
@@ -99,10 +84,10 @@ export function WorkspaceAgentSettings({ language, demo, access }: Props) {
   return <section className="settings-section wide" aria-label={title}>
     <header className="settings-section-header">
       <h2>{title}</h2>
-      {session && <Button disabled={busy} onClick={() => setConfirm("refresh")}>
-        {zh ? "刷新应用数据" : "Reload app data"}
-      </Button>}
+      <Button onClick={() => setShowGuide(true)}>{zh ? "接入说明" : "Connection guide"}</Button>
     </header>
+    {showGuide && <CredentialAgentGuide transport={transport} language={language}
+      copyText={access.copyText} onClose={() => setShowGuide(false)} />}
     {!session ? <p className="settings-note">{demo
       ? (zh ? "浏览器演示不会启用工作区访问，请在桌面应用中设置。" : "Use the desktop app to enable access. Browser demo access is disabled.")
       : (zh ? "当前版本无法管理工作区访问。" : "Workspace access is unavailable in this version.")}</p>
@@ -111,9 +96,12 @@ export function WorkspaceAgentSettings({ language, demo, access }: Props) {
           ? "已保存的设置有变动。定时任务按最新设置运行，当前表单保留原值。请刷新应用数据后再编辑或同步。"
           : "Saved settings changed. Schedules use the latest settings. Reload app data before editing or syncing."}</p>}
         <div className="status-card">
-          <strong aria-live="polite">{pending === "status" ? (zh ? "正在检查" : "Checking")
-            : enabled === null ? (zh ? "状态未知" : "Unknown")
-            : enabled ? (zh ? "本次运行已开启" : "On for this session") : (zh ? "已关闭" : "Off")}</strong>
+          <div>
+            {zh ? "工作区访问" : "Workspace access"}<br />
+            <strong aria-live="polite">{pending === "status" ? (zh ? "正在检查" : "Checking")
+              : enabled === null ? (zh ? "状态未知" : "Unknown")
+              : enabled ? (zh ? "本次运行已开启" : "On for this session") : (zh ? "已关闭" : "Off")}</strong>
+          </div>
           {enabled === null && !busy && <Button onClick={() => void run("status")}>
             {zh ? "重新检查" : "Check again"}
           </Button>}
@@ -125,26 +113,15 @@ export function WorkspaceAgentSettings({ language, demo, access }: Props) {
                 {zh ? "关闭工作区访问" : "Disable workspace access"}
               </Button>}
         </div>
-        <p className="settings-note">{scope}</p>
-        <p className="settings-note">{duration}</p>
-        <details className="settings-disclosure">
-          <summary>{zh ? "连接 MCP 客户端" : "Connect an MCP client"}</summary>
-          <div className="status-card">
-            <label>
-              <span>{zh ? "接入客户端 " : "MCP client "}</span>
-              <select value={client} disabled={busy} onChange={(event) => {
-                setClient(event.target.value as CredentialAgentClient);
-                setMessage("");
-              }}>
-                {Object.entries(clients).map(([id, name]) =>
-                  <option key={id} value={id}>{zh && id === "generic" ? "通用 MCP" : name}</option>)}
-              </select>
-            </label>
-            <Button disabled={busy} onClick={() => void run("guide")}>
-              {zh ? "复制工作区接入说明" : "Copy workspace guide"}
-            </Button>
-          </div>
-        </details>
+        <p className="settings-note">{zh
+          ? "开启后，同一用户下的本机进程可读写工作区。重启后须重新开启。凭据库需单独授权。"
+          : "Local processes under your OS account can read and edit the workspace until restart. Authorize credential access separately in Credential vault."}</p>
+        <div className="settings-section-header">
+          <p className="settings-note">{zh ? "Agent 修改后" : "After Agent edits"}</p>
+          <Button disabled={busy} onClick={() => setConfirm("refresh")}>
+            {zh ? "刷新应用数据" : "Reload app data"}
+          </Button>
+        </div>
         {message && <p className="settings-note" role="status">{message}</p>}
         {error && <p className="settings-note warning" role="alert">{error}</p>}
         {confirm && <Modal

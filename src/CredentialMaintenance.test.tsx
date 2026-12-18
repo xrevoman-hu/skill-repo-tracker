@@ -236,7 +236,7 @@ describe("credential maintenance", () => {
       if (request.action === "status") return real.request(request).then((value) => ({ ...value, cleanupFailed }));
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="zh" demo onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="zh" demo onOpenVault={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "重试清理" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试清理" })).not.toBeInTheDocument());
     await expect(real.request({ action: "restore_pick" })).rejects.toEqual({ code: "demo_native_only" });
@@ -251,13 +251,13 @@ describe("Agent guide selection", () => {
     const old = new Promise<CredentialResults["agent_guide"]>((resolve) => { finish = resolve; });
     const transport = intercept(real, (request) => {
       if (request.action !== "agent_guide") return undefined;
-      return request.client === "codex" ? old : { client: request.client, text: "Selected DeepSeek guide without secrets", ready: true, reason: null, serverName: "synthetic-service" };
+      return request.client === "codex" ? old : { client: request.client, scope: request.scope, text: "Selected DeepSeek guide without secrets", ready: true, reason: null, serverName: "synthetic-service" };
     });
     const copy = vi.fn().mockResolvedValue(undefined);
     render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
     await user.selectOptions(screen.getByLabelText("Agent"), "deepseek_harness");
     await screen.findByText("Selected DeepSeek guide without secrets");
-    await act(async () => finish({ client: "codex", text: "Stale Codex guide", ready: true, reason: null, serverName: "synthetic-service" }));
+    await act(async () => finish({ client: "codex", scope: "vault", text: "Stale Codex guide", ready: true, reason: null, serverName: "synthetic-service" }));
     expect(screen.queryByText("Stale Codex guide")).not.toBeInTheDocument();
     expect(copy).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "复制说明给 Agent" }));
@@ -268,7 +268,7 @@ describe("Agent guide selection", () => {
     const user = userEvent.setup();
     const { real } = await fileFixture();
     let ready = true;
-    const transport = intercept(real, (request) => request.action === "agent_guide" ? { client: request.client, text: "Synthetic guide", ready, reason: ready ? null : "agent_sharing_required", serverName: "synthetic-service" } : undefined);
+    const transport = intercept(real, (request) => request.action === "agent_guide" ? { client: request.client, scope: request.scope, text: "Synthetic guide", ready, reason: ready ? null : "agent_sharing_required", serverName: "synthetic-service" } : undefined);
     const copy = vi.fn();
     render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
     await screen.findByText("Synthetic guide");

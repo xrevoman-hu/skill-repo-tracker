@@ -1,8 +1,9 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { WorkspaceAgentSettings } from "./WorkspaceAgentSettings";
-import type { WorkspaceAgentResult, WorkspaceSession } from "./workspaceAgent";
+import { DemoCredentialTransport } from "./demoCredentialTransport";
+import type { WorkspaceSession } from "./workspaceAgent";
 
 function setup(session = vi.fn<WorkspaceSession>().mockResolvedValue({ enabled: false }), demo = false) {
   const access = {
@@ -10,15 +11,17 @@ function setup(session = vi.fn<WorkspaceSession>().mockResolvedValue({ enabled: 
     refresh: vi.fn(async (active: () => boolean) => { expect(active()).toBe(true); }),
     copyText: vi.fn(async (_text: string) => {}),
   };
-  render(<WorkspaceAgentSettings access={access} language="zh" demo={demo} />);
-  return { ...access, user: userEvent.setup() };
+  const transport = new DemoCredentialTransport();
+  const request = vi.spyOn(transport, "request");
+  render(<WorkspaceAgentSettings access={access} transport={transport} language="zh" demo={demo} />);
+  return { ...access, request, user: userEvent.setup() };
 }
 
 describe("workspace Agent settings", () => {
   it("never contacts an injected desktop transport in the web demo", () => {
     const { session } = setup(undefined, true);
     expect(screen.getByText(/浏览器演示不会启用工作区访问/)).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "接入说明" })]);
     expect(session).not.toHaveBeenCalled();
   });
 
@@ -45,36 +48,26 @@ describe("workspace Agent settings", () => {
     expect(await screen.findByText("已关闭")).toBeInTheDocument();
   });
 
-  it("copies a client-specific guide without enabling access", async () => {
-    const { user, session, copyText } = setup();
+  it("uses the shared two-scope guide on demand and never changes workspace access", async () => {
+    const { user, session, request, copyText } = setup();
     await screen.findByText("已关闭");
-    const connect = screen.getByText("连接 MCP 客户端");
-    expect(connect.closest("details")).not.toHaveAttribute("open");
-    await user.click(connect);
-    await user.selectOptions(screen.getByRole("combobox", { name: "接入客户端" }), "claude_code");
-    session.mockResolvedValueOnce({ enabled: false, guide: "synthetic guide" });
-    await user.click(screen.getByRole("button", { name: "复制工作区接入说明" }));
-    expect(session.mock.calls).toEqual([[{ action: "status" }], [{ action: "guide", client: "claude_code" }]]);
-    expect(copyText).toHaveBeenCalledWith("synthetic guide");
-    expect(screen.getByRole("status")).toHaveTextContent("已复制工作区接入说明");
-    await user.click(screen.getByRole("button", { name: "复制工作区接入说明" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("未能生成或复制");
-    expect(copyText).toHaveBeenCalledOnce();
-  });
-
-  it("does not let a slow guide overrule a subsequent disable", async () => {
-    let finish!: (result: WorkspaceAgentResult) => void;
-    const guide = new Promise<WorkspaceAgentResult>((resolve) => { finish = resolve; });
-    const { user, copyText } = setup(vi.fn<WorkspaceSession>()
-      .mockResolvedValueOnce({ enabled: true })
-      .mockReturnValueOnce(guide)
-      .mockResolvedValueOnce({ enabled: false }));
-    await screen.findByText("本次运行已开启");
-    await user.click(screen.getByText("连接 MCP 客户端"));
-    await user.click(screen.getByRole("button", { name: "复制工作区接入说明" }));
-    await user.click(screen.getByRole("button", { name: "关闭工作区访问" }));
-    await act(async () => { finish({ enabled: true, guide: "obsolete" }); });
-    expect(screen.getByText("已关闭")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+    const open = screen.getByRole("button", { name: "接入说明" });
+    await user.click(open);
+    const dialog = screen.getByRole("dialog", { name: "Agent 接入说明" });
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
+    expect(within(dialog).getByRole("radio", { name: "仅接入凭据库" })).toBeChecked();
+    await user.selectOptions(within(dialog).getByRole("combobox"), "claude_code");
+    await user.click(within(dialog).getByRole("radio", { name: "同时接入全部能力" }));
+    expect(request).toHaveBeenLastCalledWith({ action: "agent_guide", client: "claude_code", scope: "all" });
+    expect(within(dialog).getByRole("button", { name: "复制说明给 Agent" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(open).toHaveFocus();
+    await user.click(open);
+    expect(request).toHaveBeenLastCalledWith({ action: "agent_guide", client: "codex", scope: "vault" });
+    expect(screen.getByRole("radio", { name: "仅接入凭据库" })).toBeChecked();
+    expect(session.mock.calls).toEqual([[{ action: "status" }]]);
     expect(copyText).not.toHaveBeenCalled();
   });
 

@@ -6,7 +6,7 @@
     "src/App.tsx": {
       "status": "active",
       "maxLines": 5854,
-      "maxBytes": 225770,
+      "maxBytes": 225746,
       "targetLines": 700,
       "adr": "docs/adr/0007-staged-modularization.md"
     },

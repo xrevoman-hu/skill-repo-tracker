@@ -39,7 +39,7 @@ export class DemoCredentialTransport implements CredentialTransport {
   private dispatch(request: CredentialRequest): unknown {
     if (request.action === "status") return this.state;
     if (request.action === "agent_guide") return {
-      client: request.client, text: "浏览器演示：不能复制可执行配置。正式桌面版会生成本机 bridge 路径与所选 Agent 配置，且不含主密码或访问码。",
+      client: request.client, scope: request.scope ?? "vault", text: "",
       ready: false, reason: "demo_native_only", serverName: "",
     };
     if (["prepare_export", "export_file", "inspect_files", "backup_create", "restore_pick", "restore_preview", "restore_commit"].includes(request.action)) this.fail("demo_native_only");

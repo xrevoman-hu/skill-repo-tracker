@@ -60,9 +60,17 @@ fn private_endpoint_connects_same_executable_exclusively_and_roundtrips_one_fram
     );
     drop(client);
     drop(server);
+    let inherited = endpoint._lock.0.try_clone().unwrap();
     drop(endpoint);
     assert!(!directory.join("ipc").exists());
     assert!(connect_host(&root, &id).is_err());
+    let replacement = bind_listener(&root, &id).unwrap();
+    drop(inherited);
+    assert_eq!(
+        bind_listener(&root, &id).err(),
+        Some("host_already_running")
+    );
+    drop(replacement);
 }
 
 #[test]
@@ -71,6 +79,9 @@ fn endpoint_never_unlinks_a_replaced_file_or_accepts_a_regular_file_as_socket() 
     let directory = endpoint_directory(&root, &id);
     let _cleanup = EndpointCleanup(directory.clone());
     let endpoint = bind_listener(&root, &id).unwrap();
+    // Model a descriptor briefly inherited during a concurrent child launch.
+    // Once the listener stops, this copy must not keep the endpoint locked.
+    let inherited = endpoint._lock.0.try_clone().unwrap();
     fs::remove_file(directory.join("ipc")).unwrap();
     create_private(&directory.join("ipc"))
         .unwrap()
@@ -82,7 +93,8 @@ fn endpoint_never_unlinks_a_replaced_file_or_accepts_a_regular_file_as_socket() 
         fs::read(directory.join("ipc")).unwrap(),
         b"replacement owned by user"
     );
-    assert!(matches!(bind_listener(&root, &id), Err("unsafe_ipc_path")));
+    assert_eq!(bind_listener(&root, &id).err(), Some("unsafe_ipc_path"));
+    drop(inherited);
     assert_eq!(
         fs::read(directory.join("ipc")).unwrap(),
         b"replacement owned by user"

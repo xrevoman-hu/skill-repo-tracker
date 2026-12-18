@@ -255,16 +255,8 @@ fn workspace_opt_in_cannot_revive_an_old_session() {
     assert!(session.change("enable", |_| Ok(())).unwrap());
     assert!(!first.unwrap().load(Ordering::Acquire));
     assert!(session.change("bad", never).is_err());
-    for client in [
-        "codex",
-        "claude_code",
-        "workbuddy",
-        "deepseek_harness",
-        "generic",
-    ] {
-        let text = credential_guides::workspace(client, "/Applications/Tracker App").unwrap();
-        assert!(text.contains("--tracker-mcp") && !text.contains("--credential"));
-    }
+    assert_eq!(session.change("guide", never), Err("invalid_arguments"));
+    assert!(session.change("status", never).unwrap());
 }
 
 #[test]

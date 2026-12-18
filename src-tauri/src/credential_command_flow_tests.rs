@@ -436,6 +436,7 @@ fn agent_guide_reads_only_public_status_and_rejects_an_unknown_client() {
     )
     .unwrap();
     assert_eq!(result["client"], "codex");
+    assert_eq!(result["scope"], "vault");
     assert_eq!(result["ready"], false);
     assert!(!result
         .to_string()
@@ -456,6 +457,34 @@ fn agent_guide_reads_only_public_status_and_rejects_an_unknown_client() {
         ),
         Err("agent_client_unsupported")
     );
+}
+
+#[test]
+fn agent_guide_limits_scope_to_vault_or_all_and_never_forwards_it_to_the_host() {
+    let (_dir, client, _clipboard, _destination) = cleanup_client();
+    let status = (json!({"action":"status"}), ok(json!({"exists":false})));
+    connect(&client, vec![status.clone(), status]);
+    for invalid in [json!("workspace"), json!("ALL"), json!(true), Value::Null] {
+        assert_eq!(
+            run(
+                &client,
+                json!({"action":"agent_guide","client":"codex","scope":invalid}),
+                &TestWindow::default()
+            ),
+            Err("invalid_arguments")
+        );
+    }
+    for scope in ["vault", "all"] {
+        let guide = run(
+            &client,
+            json!({"action":"agent_guide","client":"codex","scope":scope}),
+            &TestWindow::default(),
+        )
+        .unwrap();
+        assert_eq!(guide["scope"], scope);
+        assert_eq!(guide["ready"], false);
+        assert!(!guide["text"].as_str().unwrap().contains("--tracker-mcp"));
+    }
 }
 
 #[test]

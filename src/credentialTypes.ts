@@ -46,6 +46,7 @@ export type CredentialSave = {
 };
 export type CredentialSession = { recordId: string; expectedVersion: number; sessionId: string };
 export type CredentialAgentClient = "codex" | "claude_code" | "workbuddy" | "deepseek_harness" | "generic";
+export type AgentGuideScope = "vault" | "all";
 export type CredentialRestorePreview = { restoreId: string; vaultId: string; recordCount: number; fileCount: number; sameVault: boolean; replacesExisting: boolean };
 export type CredentialFileInspection = {
   keyParsed: boolean | null; certificateParsed: boolean | null; pairMatches: boolean | null;
@@ -70,7 +71,7 @@ export type CredentialRequest =
   | { action: "restore_preview"; password: string; selectionId: string }
   | { action: "restore_commit"; restoreId: string }
   | { action: "change_password"; oldPassword: string; newPassword: string; confirmPassword: string }
-  | { action: "agent_guide"; client: CredentialAgentClient }
+  | { action: "agent_guide"; client: CredentialAgentClient; scope?: AgentGuideScope }
   | { action: "invalidate_session"; sessionId: string }
   | { action: "share"; enabled: boolean };
 
@@ -91,7 +92,7 @@ export type CredentialResults = {
   export_file: { exported: boolean; simulated?: boolean };
   backup_create: { created: boolean; createdAt?: string | null; warning?: string; warnings?: string[]; cancelled?: boolean; simulated?: boolean };
   restore_preview: CredentialRestorePreview;
-  agent_guide: { client: CredentialAgentClient; text: string; ready: boolean; reason: string | null; serverName: string };
+  agent_guide: { client: CredentialAgentClient; scope: AgentGuideScope; text: string; ready: boolean; reason: string | null; serverName: string };
   inspect_files: CredentialFileInspection;
   list: { records: CredentialRecord[] };
   detail: CredentialRecord;

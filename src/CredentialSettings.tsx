@@ -3,12 +3,11 @@ import { Button, Modal } from "./UiPrimitives";
 import { credentialError } from "./credentialTypes";
 import { CredentialMaintenance } from "./CredentialMaintenance";
 import { CredentialRecovery } from "./CredentialRecovery";
-import { CredentialAgentGuide } from "./CredentialAgentGuide";
 import type { CredentialRequest, CredentialStatus, CredentialTransport } from "./credentialTypes";
 import "./credentials.css";
 
-export function CredentialSettings({ transport, language, onOpenVault, demo, copyText }: {
-  transport: CredentialTransport; language: string; onOpenVault: () => void; demo: boolean; copyText: (text: string) => Promise<void>;
+export function CredentialSettings({ transport, language, onOpenVault, demo }: {
+  transport: CredentialTransport; language: string; onOpenVault: () => void; demo: boolean;
 }) {
   const zh = language === "zh";
   const [status, setStatus] = useState<CredentialStatus | null>(null);
@@ -16,7 +15,6 @@ export function CredentialSettings({ transport, language, onOpenVault, demo, cop
   const [pending, setPending] = useState(false);
   const [maintenance, setMaintenance] = useState<"password" | "backup" | null>(null);
   const [recovering, setRecovering] = useState(false);
-  const [help, setHelp] = useState(false);
   const [message, setMessage] = useState("");
   const [confirm, setConfirm] = useState<"enable" | "disable" | "reset" | null>(null);
   useEffect(() => {
@@ -31,7 +29,7 @@ export function CredentialSettings({ transport, language, onOpenVault, demo, cop
     finally { setPending(false); }
   }
   return <section className="settings-section wide credential-settings" aria-label={zh ? "凭据库设置" : "Credential vault settings"}>
-    <header className="settings-section-header"><h2>{zh ? "凭据库" : "Credential vault"}</h2><Button onClick={() => setHelp(true)}>{zh ? "Agent 接入说明" : "Agent connection guide"}</Button></header>
+    <header className="settings-section-header"><h2>{zh ? "凭据库" : "Credential vault"}</h2></header>
     <p className="credential-hint">{zh ? "主密码用于手动解锁和查看；Agent 共用访问码由软件管理。" : "Use your master password to unlock and view records. The app manages a shared Agent access code."}</p>
     <div className="credential-setting-row"><div><strong>{zh ? "凭据库状态" : "Vault status"}</strong><p>{!status ? (zh ? "正在检查" : "Checking") : !status.exists ? (zh ? "尚未创建" : "Not created") : status.locked ? (zh ? "已锁定，授权仍保留" : "Locked; authorization retained") : (zh ? "已解锁，重开软件后需手动解锁" : "Unlocked; reopening the app requires manual unlock")}</p></div>
       <Button onClick={status?.exists && !status.locked ? () => void act({ action: "lock" }) : onOpenVault} disabled={pending}>{status?.exists && !status.locked ? (zh ? "立即锁定" : "Lock now") : (zh ? "前往凭据库" : "Open vault")}</Button>
@@ -55,7 +53,6 @@ export function CredentialSettings({ transport, language, onOpenVault, demo, cop
     {error && <p className="credential-error" role="alert">{error}</p>}
     {maintenance && <CredentialMaintenance mode={maintenance} transport={transport} language={language} demo={demo} onClose={() => setMaintenance(null)} onStatus={setStatus} onMessage={setMessage} />}
     {recovering && <CredentialRecovery transport={transport} language={language} demo={demo} onClose={() => setRecovering(false)} onStatus={setStatus} onMessage={setMessage} />}
-    {help && <CredentialAgentGuide transport={transport} language={language} copyText={copyText} onClose={() => setHelp(false)} />}
     {confirm && <Modal title={confirm === "reset" ? (zh ? "重置共用访问码" : "Reset shared access code") : confirm === "enable" ? (zh ? "开启 Agent 访问" : "Enable Agent access") : (zh ? "关闭 Agent 访问" : "Disable Agent access")}
       closeLabel={zh ? "关闭" : "Close"} onClose={() => { if (!pending) setConfirm(null); }} footer={<><Button disabled={pending} onClick={() => setConfirm(null)}>{zh ? "取消" : "Cancel"}</Button><Button variant="primary" pending={pending}
         onClick={() => void act(confirm === "reset" ? { action: "reset_access" } : { action: "share", enabled: confirm === "enable" })}>{zh ? "确认" : "Confirm"}</Button></>}>

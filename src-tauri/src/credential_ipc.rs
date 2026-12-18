@@ -71,9 +71,20 @@ fn endpoint_directory(root: &Path, vault_id: &str) -> PathBuf {
     ))
 }
 
+// Release the lock after the listener closes, even if a concurrently launched
+// process still holds a duplicate descriptor until exec.
+struct HostLock(File);
+
+impl Drop for HostLock {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor remains valid until this guard finishes dropping.
+        let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 pub(crate) struct Endpoint {
     listener: UnixListener,
-    _lock: File,
+    _lock: HostLock,
     path: PathBuf,
     identity: (u64, u64),
 }
@@ -94,7 +105,8 @@ impl Endpoint {
 impl Drop for Endpoint {
     fn drop(&mut self) {
         if let Ok(metadata) = fs::symlink_metadata(&self.path) {
-            if (metadata.dev(), metadata.ino()) == self.identity {
+            if metadata.file_type().is_socket() && (metadata.dev(), metadata.ino()) == self.identity
+            {
                 let _ = fs::remove_file(&self.path);
             }
         }
@@ -142,6 +154,7 @@ impl LocalAddress {
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err("host_already_running");
         }
+        let lock = HostLock(lock);
         let path = directory.join("ipc");
         if let Ok(metadata) = fs::symlink_metadata(&path) {
             if !metadata.file_type().is_socket() {

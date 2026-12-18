@@ -9,7 +9,7 @@ const REVIEWED_PREFERENCES_DECLARATIONS = new Map([
   ["PreferencesModalProps", "073057164927ffe77088511b66e4aa6767cf16021a780876ec915d43a5b3240f"],
   ["SettingsView", "97b67a2a2c5b2d704a753eef2267c963148cd3c6c39f2c5428688f355169901a"],
   ["PreferencesModal", "a09d28c5b833c146ab03d308d87f7be692ceb4ee379ac262e2879322b3829487"],
-  ["PreferencesPanel", "80db5ccf6ab6f40d3e183fd964d5c258ed2d664a2f9c3a791ae92780b9528f56"],
+  ["PreferencesPanel", "43005208d4e070a8473acd79ab6d09b532b75443cbf95c88f727e1f5e32c6f0e"],
 ]);
 
 export function reviewedPreferencesSpreadChecker(path, sourceFile, resolveDeclaration) {

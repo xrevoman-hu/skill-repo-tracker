@@ -101,7 +101,7 @@ describe("complete public Tauri API wire contract", () => {
       args?: Record<string, unknown>;
     }> = [
       { call: () => api.workspaceSession({ action: "status" }), name: "agent_session", args: { action: "status" } },
-      { call: () => api.workspaceSession({ action: "guide", client: "codex" }), name: "agent_session", args: { action: "guide", client: "codex" } },
+      { call: () => api.workspaceSession({ action: "disable" }), name: "agent_session", args: { action: "disable" } },
       { call: () => api.listRepositories(), name: "list_repositories" },
       { call: () => api.listSkills(), name: "list_skills" },
       { call: () => api.listPlugins(), name: "list_plugins" },

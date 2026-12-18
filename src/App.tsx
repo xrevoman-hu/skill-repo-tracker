@@ -1816,7 +1816,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       },
     },
     vault: { transport: appService.credentialTransport, language, demo: !desktopRuntime,
-      onOpenVault: () => { void switchActiveTab("credentials"); }, copyText: copyPromptText },
+      onOpenVault: () => { void switchActiveTab("credentials"); } },
     language,
     setLanguage,
     theme,
@@ -5248,12 +5248,12 @@ function PreferencesPanel({
           setLanguage={setLanguage}
           t={t}
         />
-        <CredentialSettings transport={vault.transport} language={vault.language} onOpenVault={vault.onOpenVault} demo={vault.demo} copyText={vault.copyText} />
+        <CredentialSettings transport={vault.transport} language={vault.language} onOpenVault={vault.onOpenVault} demo={vault.demo} />
       </div>
 
       <aside className="settings-side-column">
         {!compact && <DeepSeekSettings service={deepSeek} language={language} />}
-        {!compact && <WorkspaceAgentSettings access={workspace} language={language} demo={!desktopRuntime} />}
+        {!compact && <WorkspaceAgentSettings access={workspace} transport={vault.transport} language={language} demo={!desktopRuntime} />}
         <SettingsSection title={t("githubAuthentication")} note={t("authP1Text")}>
           <div className="status-card compact-status">
             <span>{t("tokenStatus")}</span>

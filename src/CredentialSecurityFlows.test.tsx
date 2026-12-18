@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CredentialAgentGuide } from "./CredentialAgentGuide";
 import { CredentialDetail } from "./CredentialDetail";
 import { CredentialSettings } from "./CredentialSettings";
+import { CredentialsView } from "./CredentialsView";
 import type { CredentialFileInspection, CredentialRecord, CredentialRequest, CredentialResults, CredentialStatus, CredentialTransport } from "./credentialTypes";
 
 const master = "synthetic-master-123";
@@ -217,7 +218,7 @@ describe("credential detail security boundaries", () => {
 describe("credential sharing settings", () => {
   it("does not enable operations after status loading fails", async () => {
     const { transport } = transportFor(() => Promise.reject({ code: "credential_host_unavailable" }));
-    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("credential service is unavailable");
     expect(screen.getByRole("button", { name: "Enable access" })).toBeDisabled();
     fireEvent.click(screen.getByText("Password, backups and access code"));
@@ -228,7 +229,7 @@ describe("credential sharing settings", () => {
     const user = userEvent.setup();
     const open = vi.fn();
     const { transport, calls } = transportFor((request) => request.action === "status" ? status({ exists: false, locked: true }) : undefined);
-    render(<CredentialSettings transport={transport} language="en" demo onOpenVault={open} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo onOpenVault={open} />);
     await screen.findByText("Not created");
     await user.click(screen.getByRole("button", { name: "Open vault" }));
     expect(open).toHaveBeenCalledOnce();
@@ -250,7 +251,7 @@ describe("credential sharing settings", () => {
       if (request.action === "share") return pending.promise;
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Enable access" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Enable access" }));
     expect(screen.getByText(/existing and future credentials. Returned secrets/)).toBeInTheDocument();
@@ -276,7 +277,7 @@ describe("credential sharing settings", () => {
       if (request.action === "status") return current;
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "Disable access" }));
     expect(screen.getByText(/Already delivered content cannot be recalled/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm" }));
@@ -293,7 +294,7 @@ describe("credential sharing settings", () => {
       if (request.action === "reset_access") { if (++attempts === 1) throw { code: "credential_authorization_cancelled" }; return status({ sharing: true, sharingRequested: true }); }
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="zh" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="zh" demo={false} onOpenVault={vi.fn()} />);
     await user.click(screen.getByText("密码、备份与访问码"));
     await waitFor(() => expect(screen.getByRole("button", { name: "重置访问码" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "重置访问码" }));
@@ -315,7 +316,7 @@ describe("credential sharing settings", () => {
       if (request.action === "lock") { current = { ...current, locked: true }; return current; }
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "Restore system authorization" }));
     await waitFor(() => expect(screen.queryByText("System authorization required")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "Lock now" }));
@@ -331,7 +332,7 @@ describe("credential sharing settings", () => {
       if (request.action === "retry_cleanup") throw { code: "cleanup_failed" };
       return undefined;
     });
-    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} />);
     expect(await screen.findByText("Clipboard cleanup is incomplete. Please check it manually.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Restore system authorization" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Retry cleanup" }));
@@ -341,59 +342,116 @@ describe("credential sharing settings", () => {
 });
 
 describe("selected Agent guide delivery", () => {
-  const guide = (client: CredentialResults["agent_guide"]["client"], patch: Partial<CredentialResults["agent_guide"]> = {}): CredentialResults["agent_guide"] => ({ client, text: `Synthetic ${client} guide`, ready: true, reason: null, serverName: "synthetic-service", ...patch });
+  const guide = (client: CredentialResults["agent_guide"]["client"], patch: Partial<CredentialResults["agent_guide"]> = {}): CredentialResults["agent_guide"] => ({ client, scope: "vault", text: `Synthetic ${client} guide`, ready: true, reason: null, serverName: "synthetic-service", ...patch });
 
-  it("opens the selected client guide from settings and copies it without changing authorization", async () => {
+  function openVault(transport: CredentialTransport, language: string, copyText: (text: string) => Promise<void>) {
+    render(<CredentialsView transport={transport} language={language} copyText={copyText} theme="light" compact={false}
+      demo={false} confirmDiscard={() => true} onDirtyChange={vi.fn()} onOpenSettings={vi.fn()} registerLeaveGuard={() => () => undefined} />);
+  }
+
+  it("shares the vault entry with exactly two scopes and rechecks the selected client and scope on copy", async () => {
     const user = userEvent.setup();
     const { transport, calls } = transportFor((request) => {
       if (request.action === "status") return status({ sharing: true, sharingRequested: true });
-      if (request.action === "agent_guide") return guide(request.client);
+      if (request.action === "list") return { records: [] };
+      if (request.action === "agent_guide") return request.scope === "all"
+        ? guide(request.client, { scope: "all", text: `Synthetic ${request.client} vault and workspace` })
+        : guide(request.client);
       return undefined;
     });
     const copy = vi.fn().mockResolvedValue(undefined);
-    const props = { transport, language: "en", demo: false, onOpenVault: vi.fn(), copyText: copy };
-    render(<CredentialSettings {...props} />);
-    await screen.findByText("Unlocked; reopening the app requires manual unlock");
+    openVault(transport, "en", copy);
+    await screen.findByText("Agent access enabled");
     expect(calls.filter((request) => request.action === "agent_guide")).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Agent connection guide" }));
+    const trigger = screen.getByRole("button", { name: "Agent guide" });
+    await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Agent connection guide" });
     await within(dialog).findByText("Synthetic codex guide");
+    expect(within(dialog).getByLabelText("Agent")).toHaveFocus();
     expect(within(dialog).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Codex", "Claude Code", "WorkBuddy", "DeepSeek Harness", "通用 MCP / Generic MCP",
     ]);
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
+    expect(within(dialog).getByRole("radio", { name: "Credential vault only" })).toBeChecked();
     await user.selectOptions(within(dialog).getByLabelText("Agent"), "workbuddy");
     await within(dialog).findByText("Synthetic workbuddy guide");
     expect(within(dialog).queryByText("Synthetic codex guide")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("radio", { name: "All capabilities" }));
+    await within(dialog).findByText("Synthetic workbuddy vault and workspace");
+    expect(within(dialog).queryByText("Synthetic workbuddy guide")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Copy guide for Agent" }));
-    expect(copy).toHaveBeenCalledExactlyOnceWith("Synthetic workbuddy guide");
-    expect(calls.filter((request) => request.action === "agent_guide" && request.client === "workbuddy")).toHaveLength(2);
-    expect(calls.every((request) => request.action === "status" || request.action === "agent_guide")).toBe(true);
-    expect(props.onOpenVault).not.toHaveBeenCalled();
-    await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]);
+    expect(copy).toHaveBeenCalledExactlyOnceWith("Synthetic workbuddy vault and workspace");
+    expect(calls.filter((request) => request.action === "agent_guide" && request.client === "workbuddy" && request.scope === "all")).toHaveLength(2);
+    expect(calls.every((request) => ["status", "list", "agent_guide"].includes(request.action))).toBe(true);
+    await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Agent connection guide" }));
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
     expect(await screen.findByText("Synthetic codex guide")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Credential vault only" })).toBeChecked();
   });
 
-  it("keeps settings help available for a locked demo vault without offering a copyable configuration", async () => {
+  it("keeps help available while the vault is locked and never shows a partial guide for either scope", async () => {
     const user = userEvent.setup();
     const { transport, calls } = transportFor((request) => {
       if (request.action === "status") return status({ locked: true });
-      if (request.action === "agent_guide") return guide(request.client, { ready: false, reason: "vault_locked" });
+      if (request.action === "agent_guide") return guide(request.client, { ready: false, scope: request.scope, reason: "vault_locked" });
       return undefined;
     });
     const copy = vi.fn();
-    const props = { transport, language: "zh", demo: true, onOpenVault: vi.fn(), copyText: copy };
-    render(<CredentialSettings {...props} />);
-    await screen.findByText("已锁定，授权仍保留");
+    openVault(transport, "zh", copy);
+    await screen.findByRole("heading", { name: "凭据库已锁定" });
     await user.click(screen.getByRole("button", { name: "Agent 接入说明" }));
-    await screen.findByText("Synthetic codex guide");
-    expect(screen.getByRole("button", { name: "复制说明给 Agent" })).toBeDisabled();
+    for (const name of ["仅接入凭据库", "同时接入全部能力"]) {
+      await user.click(screen.getByRole("radio", { name }));
+      await screen.findByText("凭据库已锁定，请重新解锁。");
+      expect(screen.queryByText("Synthetic codex guide")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "复制说明给 Agent" })).toBeDisabled();
+    }
     expect(copy).not.toHaveBeenCalled();
     expect(calls.every((request) => request.action === "status" || request.action === "agent_guide")).toBe(true);
     await user.click(screen.getAllByRole("button", { name: "关闭" })[0]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText("浏览器演示不会建立授权或访问钥匙串。")).toBeInTheDocument();
+  });
+
+  it("ignores a late vault response and refuses a vault-only recheck when all capabilities are selected", async () => {
+    const user = userEvent.setup();
+    const stale = deferred<CredentialResults["agent_guide"]>();
+    let combined = 0;
+    const { transport } = transportFor((request) => {
+      if (request.action !== "agent_guide") return undefined;
+      if (request.scope === "vault") return stale.promise;
+      return ++combined === 1 ? guide(request.client, { scope: "all", text: "Combined guide" }) : guide(request.client);
+    });
+    const copy = vi.fn();
+    render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
+    await user.click(screen.getByRole("radio", { name: "同时接入全部能力" }));
+    await screen.findByText("Combined guide");
+    await act(async () => stale.resolve(guide("codex")));
+    expect(screen.getByText("Combined guide")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "复制说明给 Agent" }));
+    expect(copy).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "复制说明给 Agent" })).toBeDisabled();
+    expect(screen.queryByText("Synthetic codex guide")).not.toBeInTheDocument();
+    expect(screen.queryByText("Combined guide")).not.toBeInTheDocument();
+  });
+
+  it("requires a new click after a vault change, even if the replacement guide is ready", async () => {
+    const user = userEvent.setup();
+    let switched = false;
+    const { transport } = transportFor((request) => request.action === "agent_guide"
+      ? guide(request.client, switched ? { serverName: "new-service", text: "Replacement guide" } : {}) : undefined);
+    const copy = vi.fn().mockResolvedValue(undefined);
+    render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
+    await screen.findByText("Synthetic codex guide");
+    switched = true;
+    const button = screen.getByRole("button", { name: "复制说明给 Agent" });
+    await user.click(button);
+    expect(copy).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("接入信息已变化");
+    expect(screen.getByText("Replacement guide")).toBeInTheDocument();
+    await user.click(button);
+    expect(copy).toHaveBeenCalledExactlyOnceWith("Replacement guide");
   });
 
   it("removes the previous guide on selection and does not copy after the new client request fails", async () => {

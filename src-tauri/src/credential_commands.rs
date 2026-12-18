@@ -552,14 +552,22 @@ impl CredentialClient {
         use crate::credential_file_io::Selection;
         match request.action {
             Action::AgentGuide => {
+                use crate::credential_guides::Scope;
                 let client = request
                     .arguments
                     .get("client")
                     .and_then(Value::as_str)
                     .ok_or("agent_client_unsupported")?;
+                let scope = match request.arguments.get("scope") {
+                    None => Scope::Vault,
+                    Some(value) if value == "vault" => Scope::Vault,
+                    Some(value) if value == "all" => Scope::All,
+                    _ => return Err("invalid_arguments"),
+                };
                 let status = connection.exchange(&json!({"action":"status"}))?;
                 return crate::credential_guides::generate(
                     client,
+                    scope,
                     &connection.executable,
                     &self.root,
                     &status,

@@ -1,5 +1,5 @@
 //! GUI-owned workspace access. The binary supplies only the local transport.
-use crate::{agent_actions, agent_tools, credential_guides, ApiResponse, AppState};
+use crate::{agent_actions, agent_tools, ApiResponse, AppState};
 use serde_json::{json, Value};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -38,7 +38,7 @@ impl Session {
                 }
                 Ok(false)
             }
-            "status" | "guide" | "enable" => Ok(enabled),
+            "status" | "enable" => Ok(enabled),
             _ => Err("invalid_arguments"),
         }
     }
@@ -49,27 +49,15 @@ pub(crate) fn agent_session(
     app: AppHandle,
     state: State<'_, AppState>,
     action: String,
-    client: Option<String>,
 ) -> ApiResponse<Value> {
     let session = &state.agent;
-    let result = (|| {
-        let enabled = session.change(&action, |flag| {
-            session.start.ok_or("workspace_unavailable")?(app, flag)
-        })?;
-        let mut response = json!({"enabled":enabled});
-        if action == "guide" {
-            let executable = std::env::current_exe().map_err(|_| "agent_bridge_unavailable")?;
-            let path = executable.to_str().ok_or("agent_bridge_unavailable")?;
-            let client = client.as_deref().ok_or("invalid_agent_client")?;
-            response["guide"] = json!(credential_guides::workspace(client, path)?);
-        }
-        Ok::<_, &'static str>(response)
-    })();
-    match result {
-        Ok(value) => ApiResponse::ok(value),
+    match session.change(&action, |flag| {
+        session.start.ok_or("workspace_unavailable")?(app, flag)
+    }) {
+        Ok(enabled) => ApiResponse::ok(json!({"enabled":enabled})),
         Err(code) => ApiResponse::err(
             code,
-            "无法更改本机工作区访问或生成说明，请检查是否已有其他实例开启访问。",
+            "无法确认或更改本机工作区访问，请检查是否已有其他实例开启访问。",
             None,
         ),
     }
