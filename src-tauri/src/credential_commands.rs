@@ -16,6 +16,7 @@ use crate::{
     credential_clipboard::{ClipboardStatus, CredentialClipboard},
     credential_command_errors::message,
     credential_command_model::{Action, CredentialRequest},
+    credential_guides::{self, Scope},
     credential_host_connection::HostConnection,
     ApiResponse, AppError, AppState, CommandResult,
 };
@@ -123,11 +124,15 @@ impl CredentialClient {
         crate::credential_export_journal::cleanup(&self.root)
     }
 
-    fn start_host(&self) -> Result<HostConnection, &'static str> {
-        let executable = std::env::current_exe().map_err(|_| "credential_host_unavailable")?;
-        let executable = executable
+    fn bridge_executable() -> Result<PathBuf, &'static str> {
+        std::env::current_exe()
+            .map_err(|_| "credential_host_unavailable")?
             .canonicalize()
-            .map_err(|_| "credential_host_unavailable")?;
+            .map_err(|_| "credential_host_unavailable")
+    }
+
+    fn start_host(&self) -> Result<HostConnection, &'static str> {
+        let executable = Self::bridge_executable()?;
         let mut child = Command::new(&executable)
             .arg("--credential-host")
             .arg("--root")
@@ -239,10 +244,55 @@ impl CredentialClient {
         stamp: (u64, u64),
         mut start: impl FnMut(&Self) -> Result<HostConnection, &'static str>,
     ) -> Result<Value, &'static str> {
+        let vault_guide = if request.action == Action::AgentGuide {
+            request.validate_gui()?;
+            let client = request
+                .arguments
+                .get("client")
+                .and_then(Value::as_str)
+                .ok_or("agent_client_unsupported")?;
+            let scope = match request.arguments.get("scope") {
+                None => Scope::Vault,
+                Some(value) if value == "vault" => Scope::Vault,
+                Some(value) if value == "all" => Scope::All,
+                _ => return Err("invalid_arguments"),
+            };
+            // The combined guide has no vault-specific fields. Never start a
+            // host, wait for an unlock, or initialize a vault just to preview it.
+            if scope == Scope::All {
+                return credential_guides::generate(
+                    client,
+                    scope,
+                    &Self::bridge_executable()?,
+                    &self.root,
+                    &Value::Null,
+                );
+            }
+            Some(client)
+        } else {
+            None
+        };
         let mut slot = self
             .connection
             .lock()
             .map_err(|_| "credential_host_unavailable")?;
+        if let Some(client) = vault_guide {
+            if slot.is_none()
+                && !self
+                    .root
+                    .join("vault.json")
+                    .try_exists()
+                    .map_err(|_| "credential_host_unavailable")?
+            {
+                return credential_guides::generate(
+                    client,
+                    Scope::Vault,
+                    &Self::bridge_executable()?,
+                    &self.root,
+                    &Value::Null,
+                );
+            }
+        }
         let export = request.action == Action::ExportFile;
         let result = self.perform_inner(request, window, stamp, &mut slot, &mut start);
         // All staged values have dropped, but no other GUI operation can unlock
@@ -552,22 +602,15 @@ impl CredentialClient {
         use crate::credential_file_io::Selection;
         match request.action {
             Action::AgentGuide => {
-                use crate::credential_guides::Scope;
                 let client = request
                     .arguments
                     .get("client")
                     .and_then(Value::as_str)
                     .ok_or("agent_client_unsupported")?;
-                let scope = match request.arguments.get("scope") {
-                    None => Scope::Vault,
-                    Some(value) if value == "vault" => Scope::Vault,
-                    Some(value) if value == "all" => Scope::All,
-                    _ => return Err("invalid_arguments"),
-                };
                 let status = connection.exchange(&json!({"action":"status"}))?;
-                return crate::credential_guides::generate(
+                return credential_guides::generate(
                     client,
-                    scope,
+                    Scope::Vault,
                     &connection.executable,
                     &self.root,
                     &status,

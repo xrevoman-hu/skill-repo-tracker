@@ -40,7 +40,7 @@ export class DemoCredentialTransport implements CredentialTransport {
     if (request.action === "status") return this.state;
     if (request.action === "agent_guide") return {
       client: request.client, scope: request.scope ?? "vault", text: "",
-      ready: false, reason: "demo_native_only", serverName: "",
+      ready: false, reason: "demo_native_only", serverName: "", vaultId: null,
     };
     if (["prepare_export", "export_file", "inspect_files", "backup_create", "restore_pick", "restore_preview", "restore_commit"].includes(request.action)) this.fail("demo_native_only");
     if (request.action === "restore_cancel" || request.action === "retry_cleanup") return this.state;

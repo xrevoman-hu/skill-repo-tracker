@@ -146,7 +146,7 @@
       "runtime": "rust",
       "layer": "rust-adapter",
       "ownerRule": "docs/rules/permissions.md",
-      "decisions": ["docs/adr/0017-agent-workspace.md"],
+      "decisions": ["docs/adr/0017-agent-workspace.md", "docs/adr/0019-single-mcp-server.md"],
       "paths": ["src-tauri/src/agent_bridge.rs"]
     },
     {
@@ -516,7 +516,7 @@
       "runtime": "rust",
       "layer": "rust-adapter",
       "ownerRule": "docs/rules/data-security.md",
-      "decisions": ["docs/adr/0010-credential-native-runtime.md", "docs/adr/0011-credential-keychain-interaction.md", "docs/adr/0016-patched-sqlcipher-and-msrv.md"],
+      "decisions": ["docs/adr/0010-credential-native-runtime.md", "docs/adr/0011-credential-keychain-interaction.md", "docs/adr/0016-patched-sqlcipher-and-msrv.md", "docs/adr/0019-single-mcp-server.md"],
       "paths": [
         "src-tauri/src/credential_auth.rs",
         "src-tauri/src/credential_ipc.rs",
@@ -530,7 +530,8 @@
       "layer": "frontend-feature-view",
       "ownerRule": "docs/rules/data-security.md",
       "decisions": [
-        "docs/adr/0012-credential-human-vault.md"
+        "docs/adr/0012-credential-human-vault.md",
+        "docs/adr/0019-single-mcp-server.md"
       ],
       "paths": [
         "src/CredentialsView.tsx",
@@ -599,7 +600,7 @@
       "runtime": "rust",
       "layer": "rust-adapter",
       "ownerRule": "docs/rules/data-security.md",
-      "decisions": ["docs/adr/0013-credential-files-recovery-and-guides.md"],
+      "decisions": ["docs/adr/0013-credential-files-recovery-and-guides.md", "docs/adr/0019-single-mcp-server.md"],
       "paths": [
         "src-tauri/src/credential_file_io.rs",
         "src-tauri/src/credential_export_journal.rs",
@@ -615,7 +616,8 @@
       "layer": "rust-composition",
       "ownerRule": "docs/rules/permissions.md",
       "decisions": [
-        "docs/adr/0012-credential-human-vault.md"
+        "docs/adr/0012-credential-human-vault.md",
+        "docs/adr/0019-single-mcp-server.md"
       ],
       "paths": [
         "src-tauri/src/credential_commands.rs",

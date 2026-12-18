@@ -45,7 +45,7 @@ test("credential GUI can spawn only the exact same-executable host pipe contract
   try {
     writeMinimalSurfaceRepository(root);
     const target = path.join(root, "src-tauri/src/credential_commands.rs");
-    const baseline = 'fn start_host() { let executable = std::env::current_exe(); ' +
+    const baseline = 'fn bridge_executable() { std::env::current_exe() } fn start_host() { let executable = Self::bridge_executable(); ' +
       'Command::new(&executable).arg("--credential-host").arg("--root").arg(&self.root)' +
       '.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(); }';
     writeFileSync(target, baseline);

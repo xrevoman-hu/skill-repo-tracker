@@ -36,7 +36,8 @@ export function CredentialAgentGuide({ transport, language, copyText, onClose }:
   async function requestGuide() {
     const result = await transport.request({ action: "agent_guide", client, scope });
     if (result.client !== client || result.scope !== scope ||
-        (result.ready && (!result.serverName.trim() || !result.text.trim() || result.reason))) {
+        (result.ready && (result.serverName !== "skill_repo_tracker" || !result.text.trim() || result.reason ||
+          (scope === "vault" ? !result.vaultId : result.vaultId !== null)))) {
       throw new Error("invalid_agent_guide");
     }
     return result;
@@ -68,7 +69,11 @@ export function CredentialAgentGuide({ transport, language, copyText, onClose }:
       checked = true;
       setGuide(current);
       if (!current.ready) return;
-      if (current.serverName !== guide.serverName || current.text !== guide.text) {
+      if (current.vaultId !== guide.vaultId) {
+        setError(zh ? "凭据库已切换。请在凭据页确认当前库后再复制。" : "The vault changed. Check the current vault in Credentials before copying.");
+        return;
+      }
+      if (current.text !== guide.text) {
         setError(zh ? "接入信息已变化，请核对新说明后再复制。" : "Connection details changed. Review the new guide before copying.");
         return;
       }
@@ -111,9 +116,10 @@ export function CredentialAgentGuide({ transport, language, copyText, onClose }:
         </label>
       </fieldset>
       <p className="credential-hint">{scope === "vault"
-        ? (zh ? "仅生成凭据服务配置，已有工作区配置保持不变。" : "Set up the vault and keep any existing workspace configuration.")
-        : (zh ? "一次配置凭据库和工作区。两项服务分别授权，工作区每次启动后需在设置中允许访问。"
-          : "Set up the vault and workspace together. Authorize each separately and allow workspace access in Settings after each restart.")}</p>
+        ? (zh ? "一个 MCP 服务提供 4 个凭据工具。使用前需开启凭据共享并解锁。"
+          : "One MCP server provides 4 vault tools. Enable sharing and unlock the vault to use them.")
+        : (zh ? "一个 MCP 服务提供 68 个工具。凭据库和工作区分别授权，锁库后仍可使用已授权的工作区。"
+          : "One MCP server provides 68 tools. Authorize each area separately. The workspace can stay active while the vault is locked.")}</p>
       {loading ? <p className={showPreview ? "credential-guide-text" : undefined} role="status">
         {zh ? "正在生成说明…" : "Generating guide…"}
       </p> : guide && (

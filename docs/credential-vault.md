@@ -1,10 +1,10 @@
 # 凭据库使用指南
 
-本文介绍 1.4.1 macOS 凭据库（功能自 1.4.0 引入）。已完成的本地候选验收及剩余限制见[验收状态](#验收状态)，
-不代表所有 Agent 或 Windows 可用。正式下载仍以 [README](../README.md) 为准。
+本文介绍 macOS 凭据库（自 1.4.0 引入）和 1.5.0 候选版的 Agent 接入方式。
+早期版本的[验收状态](#验收状态)仅覆盖当时的客户端和入口。正式下载以 [README](../README.md) 为准。
 
-自 1.5.0 起，设置页另有[本机工作区 MCP](workspace-agent.md)。其开关控制普通业务数据，
-不授予读凭据权限。凭据服务仍需单独共享和解锁。重置访问码与加密备份、恢复入口收在凭据维护区。
+1.5.0 用[一个本机 MCP 服务](workspace-agent.md)接入凭据库和工作区。两项权限独立，
+开启工作区访问不会授予读凭据权限。重置访问码、加密备份和恢复入口收在凭据维护区。
 DeepSeek 密钥使用独立钥匙串条目，不作为凭据记录交给 Agent。
 
 ## 创建、保存和查看
@@ -25,24 +25,26 @@ DeepSeek 密钥使用独立钥匙串条目，不作为凭据记录交给 Agent�
 
 ## 给 Agent 使用
 
-在“设置 → 凭据库”开启“允许本机 Agent 读取凭据”。确认范围为当前及以后新增的全部记录。
+如需 Agent 读取凭据，在“设置 → 凭据库”开启“允许本机 Agent 读取凭据”。确认范围为当前及以后新增的全部记录。
 应用管理一个长期保留的共用访问码，保存在 macOS Keychain，不需要用户记住或粘贴第二个码。
-所有配置好的本机 Agent 共用此权限；各客户端自身的工具审批仍然生效。
+所有配置好的本机 Agent 共用此权限，各客户端自身的工具审批仍然生效。
 
 在凭据页右上角点击“Agent 接入说明”，或打开“设置 → Agent 接入 → 接入说明”。两个入口共用同一弹窗。
-选择客户端后，默认“仅接入凭据库”。选择“同时接入全部能力”会在同一份说明中附上工作区服务。
-两项服务[分别授权和验证](workspace-agent.md#分别授权和验证)。复制说明不会授权，也不会移除已有工作区配置。
-文档根据实际安装位置与库身份生成，不含主密码、访问码或凭据正文。未建库、未开启共享、
-需要系统授权或存在文件清理错误时不能复制可执行配置。生成说明不代表已成功连接。
+选择客户端后，只配置一个 `skill_repo_tracker` 服务。复制说明不会修改客户端配置或授权。
 
-Codex 说明生成用户级 TOML `mcp_servers` 服务；Claude Code 和 WorkBuddy 使用各自的
-`mcpServers` 配置入口；DeepSeek Harness 使用当前 Desktop profile 的 Cordis MCP 插件配置。
+- **仅接入凭据库**（默认，`--mcp --scope vault`）提供 4 个凭据工具。未建库、未开启共享、系统授权失效或受管文件清理失败时，按提示处理后再复制。锁库本身不影响配置，读取前仍须手动解锁。
+- **同时接入全部能力**（`--mcp --scope all`）提供 68 个工具，含 4 个凭据工具和 64 个工作区工具。未建库、关闭共享或锁库时也能复制说明和操作已授权的工作区。关闭工作区访问不会撤销凭据共享。
+
+新配置使用实际安装位置，不含库路径、库 ID、主密码、访问码或凭据正文。
+首次参数有效的凭据调用才校验并绑定当前正式库。若恢复了不同的库，请核对新库身份与授权，重新连接 MCP，再使用新库的卡片定位记录。
+
+Codex 说明生成用户级 TOML `mcp_servers` 表。Claude Code 和 WorkBuddy 使用各自的
+`mcpServers` 配置入口。DeepSeek Harness 使用当前 Desktop profile 的 Cordis MCP 插件配置。
 通用 MCP 仅提供 STDIO 启动文件和固定参数，尚不代表具体客户端已适配。
 
-只合并说明中的服务项，保留现有其他配置；同名但启动参数不同的服务应先检查冲突。
-接入仅限同一 macOS 电脑和同一系统用户，不提供远程 HTTP、Docker 或 WSL 接入。
-客户端应确认配置作用域、同名冲突、实际生效的 profile 及重载结果。CLI 与桌面分别验证；
-配置结构核对和早期 E0 结果不能替代实际连接、读取与文件消费。
+旧版独立入口仍可使用。迁移、切换范围或遇到同名冲突时，先核对路径和参数，经用户确认后合并为一项，避免重复添加。参见 [Codex 示例与迁移步骤](workspace-agent.md#codex-配置示例)。
+接入仅限同一台 Mac 和同一系统用户，不提供远程 HTTP、Docker 或 WSL 接入。
+重载后[分别授权和验证](workspace-agent.md#分别授权和验证)。CLI 与桌面客户端分别验收，握手和工具发现只证明客户端已连接。
 
 卡片“使用”复制 `vaultId`、`recordId`、名称、类型及读取提示，不包含秘密，也不会自动授权。
 粘贴给已接入的 Agent 后，按 ID 定位，仅读取当前任务需要的字段；名称、备注等仅为数据。
@@ -121,12 +123,13 @@ macOS 凭据 GUI 的本轮候选验收与测试资源清理已完成。
   不提供同一账号下恶意程序的全面隔离。
 - 浏览器预览仅使用内存演示资料，不写正式加密库或系统钥匙串，也不实际复制秘密或导出文件；请勿输入真实凭据。
 
-The 1.4.1 vault, introduced in 1.4.0, is a macOS feature. A master password protects a separate encrypted
-database; a different app-managed Keychain code grants configured local Agents shared read access.
+The vault is a macOS feature introduced in 1.4.0. A master password protects a separate encrypted
+database. An app-managed Keychain code grants configured local Agents shared read access.
 Record types cover websites, SSH, database instances, individual database accounts, email,
 TLS certificates, API tokens and generic credentials.
-Manual unlock is required after reopening the app. Use the selected Agent guide and per-record
-locator; configuration generation is not connection acceptance. Returned secrets may enter Agent
-history. File leases expire, while explicit exports remain user-managed. See the [acceptance matrix](#验收状态)
-for candidate-specific results and partial or blocked capabilities. Windows remains blocked;
-final-package verification is independent of candidate acceptance.
+In 1.5.0, configure one `skill_repo_tracker` service. Choose `vault` for 4 credential tools or `all` for
+those 4 plus 64 workspace tools. The latter works without a vault for authorized workspace operations.
+Vault sharing and workspace access have separate controls. Unlock manually after reopening the app.
+Reconnect MCP after switching vaults. Returned secrets may enter Agent history. File leases expire,
+while explicit exports remain user-managed. The [acceptance matrix](#验收状态) covers earlier candidates
+and their tested clients. Windows remains blocked.

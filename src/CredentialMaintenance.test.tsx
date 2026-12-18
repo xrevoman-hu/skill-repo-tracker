@@ -251,13 +251,13 @@ describe("Agent guide selection", () => {
     const old = new Promise<CredentialResults["agent_guide"]>((resolve) => { finish = resolve; });
     const transport = intercept(real, (request) => {
       if (request.action !== "agent_guide") return undefined;
-      return request.client === "codex" ? old : { client: request.client, scope: request.scope, text: "Selected DeepSeek guide without secrets", ready: true, reason: null, serverName: "synthetic-service" };
+      return request.client === "codex" ? old : { client: request.client, scope: request.scope, text: "Selected DeepSeek guide without secrets", ready: true, reason: null, serverName: "skill_repo_tracker", vaultId: "a".repeat(64) };
     });
     const copy = vi.fn().mockResolvedValue(undefined);
     render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
     await user.selectOptions(screen.getByLabelText("Agent"), "deepseek_harness");
     await screen.findByText("Selected DeepSeek guide without secrets");
-    await act(async () => finish({ client: "codex", scope: "vault", text: "Stale Codex guide", ready: true, reason: null, serverName: "synthetic-service" }));
+    await act(async () => finish({ client: "codex", scope: "vault", text: "Stale Codex guide", ready: true, reason: null, serverName: "skill_repo_tracker", vaultId: "a".repeat(64) }));
     expect(screen.queryByText("Stale Codex guide")).not.toBeInTheDocument();
     expect(copy).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "复制说明给 Agent" }));
@@ -268,7 +268,7 @@ describe("Agent guide selection", () => {
     const user = userEvent.setup();
     const { real } = await fileFixture();
     let ready = true;
-    const transport = intercept(real, (request) => request.action === "agent_guide" ? { client: request.client, scope: request.scope, text: "Synthetic guide", ready, reason: ready ? null : "agent_sharing_required", serverName: "synthetic-service" } : undefined);
+    const transport = intercept(real, (request) => request.action === "agent_guide" ? { client: request.client, scope: request.scope, text: "Synthetic guide", ready, reason: ready ? null : "agent_sharing_required", serverName: "skill_repo_tracker", vaultId: "a".repeat(64) } : undefined);
     const copy = vi.fn();
     render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
     await screen.findByText("Synthetic guide");

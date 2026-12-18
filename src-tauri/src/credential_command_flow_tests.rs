@@ -462,8 +462,32 @@ fn agent_guide_reads_only_public_status_and_rejects_an_unknown_client() {
 #[test]
 fn agent_guide_limits_scope_to_vault_or_all_and_never_forwards_it_to_the_host() {
     let (_dir, client, _clipboard, _destination) = cleanup_client();
-    let status = (json!({"action":"status"}), ok(json!({"exists":false})));
-    connect(&client, vec![status.clone(), status]);
+    // No control peer. Starting a host from run() would panic.
+    let guide = run(
+        &client,
+        json!({"action":"agent_guide","client":"codex","scope":"all"}),
+        &TestWindow::default(),
+    )
+    .unwrap();
+    assert_eq!(guide["scope"], "all");
+    assert_eq!(guide["ready"], true);
+    assert_eq!(guide["serverName"], "skill_repo_tracker");
+    assert_eq!(guide.get("vaultId"), Some(&Value::Null));
+    let missing = run(
+        &client,
+        json!({"action":"agent_guide","client":"codex","scope":"vault"}),
+        &TestWindow::default(),
+    )
+    .unwrap();
+    assert_eq!(missing["ready"], false);
+    assert_eq!(missing["reason"], "agent_vault_required");
+    assert!(!missing["text"].as_str().unwrap().contains("--mcp"));
+    assert!(client.connection.lock().unwrap().is_none());
+
+    connect(
+        &client,
+        vec![(json!({"action":"status"}), ok(json!({"exists":false})))],
+    );
     for invalid in [json!("workspace"), json!("ALL"), json!(true), Value::Null] {
         assert_eq!(
             run(
@@ -474,17 +498,13 @@ fn agent_guide_limits_scope_to_vault_or_all_and_never_forwards_it_to_the_host() 
             Err("invalid_arguments")
         );
     }
-    for scope in ["vault", "all"] {
-        let guide = run(
-            &client,
-            json!({"action":"agent_guide","client":"codex","scope":scope}),
-            &TestWindow::default(),
-        )
-        .unwrap();
-        assert_eq!(guide["scope"], scope);
-        assert_eq!(guide["ready"], false);
-        assert!(!guide["text"].as_str().unwrap().contains("--tracker-mcp"));
-    }
+    let vault = run(
+        &client,
+        json!({"action":"agent_guide","client":"codex","scope":"vault"}),
+        &TestWindow::default(),
+    )
+    .unwrap();
+    assert_eq!(vault, missing);
 }
 
 #[test]

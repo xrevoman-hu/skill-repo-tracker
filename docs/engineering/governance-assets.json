@@ -119,6 +119,44 @@
   ],
   "assets": [
     {
+      "id": "adr-0019-single-mcp-server",
+      "kind": "decision",
+      "path": "docs/adr/0019-single-mcp-server.md",
+      "status": "active",
+      "checksum": "sha256:b7d3fa5f18d488de897b61f35216a901e11836ca9bab4e10663eeac8f6f00aa0",
+      "principles": [1, 2, 3, 4, 5, 7],
+      "reviewOnChange": [
+        "src-tauri/src/credential_mcp.rs",
+        "src-tauri/src/credential_ipc.rs",
+        "src-tauri/src/credential_commands.rs",
+        "src-tauri/src/credential_guides.rs",
+        "src-tauri/src/agent_bridge.rs",
+        "src/CredentialAgentGuide.tsx"
+      ],
+      "enforcement": {
+        "mode": "mixed",
+        "gates": ["verify", "ci"],
+        "evidence": [
+          {
+            "path": "src-tauri/src/credential_mcp_tests.rs",
+            "selector": "scoped_discovery_is_local_unique_and_legacy_modes_stay_separate"
+          },
+          {
+            "path": "src-tauri/src/credential_mcp_tests.rs",
+            "selector": "combined_calls_use_only_the_requested_channel_and_can_recover_independently"
+          },
+          {
+            "path": "src-tauri/src/credential_ipc_tests.rs",
+            "selector": "scoped_discovery_accepts_only_an_existing_private_production_identity"
+          },
+          {
+            "path": "src-tauri/src/credential_guides_tests.rs",
+            "selector": "all_is_independent_of_vault_identity_status_and_directory"
+          }
+        ]
+      }
+    },
+    {
       "id": "adr-0017-agent-workspace",
       "kind": "decision",
       "path": "docs/adr/0017-agent-workspace.md",

@@ -342,7 +342,10 @@ describe("credential sharing settings", () => {
 });
 
 describe("selected Agent guide delivery", () => {
-  const guide = (client: CredentialResults["agent_guide"]["client"], patch: Partial<CredentialResults["agent_guide"]> = {}): CredentialResults["agent_guide"] => ({ client, scope: "vault", text: `Synthetic ${client} guide`, ready: true, reason: null, serverName: "synthetic-service", ...patch });
+  const guide = (client: CredentialResults["agent_guide"]["client"], patch: Partial<CredentialResults["agent_guide"]> = {}): CredentialResults["agent_guide"] => ({
+    client, scope: "vault", text: `Synthetic ${client} guide`, ready: true, reason: null,
+    serverName: "skill_repo_tracker", vaultId: patch.scope === "all" ? null : "a".repeat(64), ...patch,
+  });
 
   function openVault(transport: CredentialTransport, language: string, copyText: (text: string) => Promise<void>) {
     render(<CredentialsView transport={transport} language={language} copyText={copyText} theme="light" compact={false}
@@ -391,24 +394,28 @@ describe("selected Agent guide delivery", () => {
     expect(screen.getByRole("radio", { name: "Credential vault only" })).toBeChecked();
   });
 
-  it("keeps help available while the vault is locked and never shows a partial guide for either scope", async () => {
+  it("allows the combined guide to be copied even when vault-only setup is unavailable", async () => {
     const user = userEvent.setup();
     const { transport, calls } = transportFor((request) => {
       if (request.action === "status") return status({ locked: true });
-      if (request.action === "agent_guide") return guide(request.client, { ready: false, scope: request.scope, reason: "vault_locked" });
+      if (request.action === "agent_guide") return request.scope === "all"
+        ? guide(request.client, { scope: "all", text: "One combined server" })
+        : guide(request.client, { ready: false, reason: "vault_locked", vaultId: null });
       return undefined;
     });
     const copy = vi.fn();
     openVault(transport, "zh", copy);
     await screen.findByRole("heading", { name: "凭据库已锁定" });
     await user.click(screen.getByRole("button", { name: "Agent 接入说明" }));
-    for (const name of ["仅接入凭据库", "同时接入全部能力"]) {
-      await user.click(screen.getByRole("radio", { name }));
-      await screen.findByText("凭据库已锁定，请重新解锁。");
-      expect(screen.queryByText("Synthetic codex guide")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "复制说明给 Agent" })).toBeDisabled();
-    }
-    expect(copy).not.toHaveBeenCalled();
+    await screen.findByText("凭据库已锁定，请重新解锁。");
+    expect(screen.getByText(/一个 MCP 服务提供 4 个凭据工具/)).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "复制说明给 Agent" });
+    expect(button).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "同时接入全部能力" }));
+    await screen.findByText("One combined server");
+    expect(screen.getByText(/一个 MCP 服务提供 68 个工具/)).toBeInTheDocument();
+    await user.click(button);
+    expect(copy).toHaveBeenCalledExactlyOnceWith("One combined server");
     expect(calls.every((request) => request.action === "status" || request.action === "agent_guide")).toBe(true);
     await user.click(screen.getAllByRole("button", { name: "关闭" })[0]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -440,7 +447,7 @@ describe("selected Agent guide delivery", () => {
     const user = userEvent.setup();
     let switched = false;
     const { transport } = transportFor((request) => request.action === "agent_guide"
-      ? guide(request.client, switched ? { serverName: "new-service", text: "Replacement guide" } : {}) : undefined);
+      ? guide(request.client, switched ? { vaultId: "b".repeat(64) } : {}) : undefined);
     const copy = vi.fn().mockResolvedValue(undefined);
     render(<CredentialAgentGuide transport={transport} language="zh" copyText={copy} onClose={vi.fn()} />);
     await screen.findByText("Synthetic codex guide");
@@ -448,10 +455,10 @@ describe("selected Agent guide delivery", () => {
     const button = screen.getByRole("button", { name: "复制说明给 Agent" });
     await user.click(button);
     expect(copy).not.toHaveBeenCalled();
-    expect(await screen.findByRole("alert")).toHaveTextContent("接入信息已变化");
-    expect(screen.getByText("Replacement guide")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("凭据库已切换");
+    expect(screen.getByText("Synthetic codex guide")).toBeInTheDocument();
     await user.click(button);
-    expect(copy).toHaveBeenCalledExactlyOnceWith("Replacement guide");
+    expect(copy).toHaveBeenCalledExactlyOnceWith("Synthetic codex guide");
   });
 
   it("removes the previous guide on selection and does not copy after the new client request fails", async () => {

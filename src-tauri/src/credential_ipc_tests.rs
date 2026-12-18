@@ -28,6 +28,40 @@ impl Drop for EndpointCleanup {
 }
 
 #[test]
+fn scoped_discovery_accepts_only_an_existing_private_production_identity() {
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(config["identifier"], APP_IDENTIFIER);
+    let (_owner, root, id) = root();
+    let marker = root.join("vault.json");
+    let fixture = root.join("e0-vault.json");
+    let missing = root.join("missing");
+    assert_eq!(current_vault_id(&missing), Err("vault_unavailable"));
+    assert!(!missing.exists());
+    assert_eq!(current_vault_id(&root).unwrap(), id);
+    create_private(&fixture)
+        .unwrap()
+        .write_all(
+            json!({"schema":"srt-credential-e0-v1","vaultId":id})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    assert!(current_vault_id(&root).is_err());
+    fs::remove_file(&marker).unwrap();
+    verify_root(&root, &id).unwrap();
+    assert!(current_vault_id(&root).is_err());
+    fs::remove_file(&fixture).unwrap();
+    create_private(&marker)
+        .unwrap()
+        .write_all(br#"{"schema":"srt-credential-v1","vaultId":"short"}"#)
+        .unwrap();
+    assert!(current_vault_id(&root).is_err());
+    fs::rename(&marker, root.join("old")).unwrap();
+    std::os::unix::fs::symlink("old", &marker).unwrap();
+    assert!(current_vault_id(&root).is_err());
+}
+
+#[test]
 fn private_endpoint_connects_same_executable_exclusively_and_roundtrips_one_frame() {
     let (_owner, root, id) = root();
     let directory = endpoint_directory(&root, &id);
@@ -159,8 +193,5 @@ fn only_canonical_private_roots_and_bounded_regular_files_are_accepted() {
     );
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     create_private(&root.join("e0-vault.json")).unwrap();
-    assert_eq!(
-        production_root(&root, &id).unwrap_err(),
-        "invalid_vault_root"
-    );
+    assert_eq!(production_root(&root).unwrap_err(), "invalid_vault_root");
 }

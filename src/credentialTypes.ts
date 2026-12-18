@@ -92,7 +92,7 @@ export type CredentialResults = {
   export_file: { exported: boolean; simulated?: boolean };
   backup_create: { created: boolean; createdAt?: string | null; warning?: string; warnings?: string[]; cancelled?: boolean; simulated?: boolean };
   restore_preview: CredentialRestorePreview;
-  agent_guide: { client: CredentialAgentClient; scope: AgentGuideScope; text: string; ready: boolean; reason: string | null; serverName: string };
+  agent_guide: { client: CredentialAgentClient; scope: AgentGuideScope; text: string; ready: boolean; reason: string | null; serverName: string; vaultId: string | null };
   inspect_files: CredentialFileInspection;
   list: { records: CredentialRecord[] };
   detail: CredentialRecord;

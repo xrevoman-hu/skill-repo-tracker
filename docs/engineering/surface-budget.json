@@ -2243,8 +2243,19 @@
       },
       {
         "id": "src-tauri/src/credential_ipc.rs:fs::canonicalize:verify_root#1",
+        "status": "retiring",
+        "purpose": "ADR 0010: Validate the canonical private E0 root and exact ownership marker before accessing any endpoint.",
+        "retirementReason": "ADR 0019 shares the same root validation in read_root_identity for legacy and scoped callers."
+      },
+      {
+        "id": "src-tauri/src/credential_ipc.rs:fs::canonicalize:read_root_identity#1",
         "status": "active",
-        "purpose": "ADR 0010: Validate the canonical private E0 root and exact ownership marker before accessing any endpoint."
+        "purpose": "ADR 0019 verifies the canonical private root before reading its bounded identity marker. Preserve legacy product and E0 validation."
+      },
+      {
+        "id": "src-tauri/src/credential_ipc.rs:dirs::data_dir:current_vault#1",
+        "status": "active",
+        "purpose": "ADR 0019 resolves the desktop application's fixed vault location only on a validated credential tool call. Do not create a vault or accept a caller path."
       },
       {
         "id": "src-tauri/src/credential_ipc.rs:fs::remove_file:bind_listener#1",
@@ -2574,8 +2585,19 @@
       },
       {
         "id": "src-tauri/src/credential_commands.rs:Path::canonicalize:start_host#1",
+        "status": "retiring",
+        "purpose": "Start the same canonical executable with fixed credential-host/root arguments and private pipes; no secret argv or shell (ADR 0012).",
+        "retirementReason": "ADR 0019 moves executable resolution to bridge_executable so previewing the combined guide does not start a host."
+      },
+      {
+        "id": "src-tauri/src/credential_commands.rs:Path::canonicalize:bridge_executable#1",
         "status": "active",
-        "purpose": "Start the same canonical executable with fixed credential-host/root arguments and private pipes; no secret argv or shell (ADR 0012)."
+        "purpose": "ADR 0019 uses the running app's canonical executable for the fixed host command and local MCP guides, without accepting a client path."
+      },
+      {
+        "id": "src-tauri/src/credential_commands.rs:Path::try_exists:perform#1",
+        "status": "active",
+        "purpose": "ADR 0019 checks for an existing vault marker before a vault-only preview to avoid initializing a host for an absent vault."
       },
       {
         "id": "src-tauri/src/credential_ipc.rs:Path::exists:production_root#1",

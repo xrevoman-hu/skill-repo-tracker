@@ -21,15 +21,39 @@ pub(crate) const FRAME_LIMIT: usize = 24 * 1024 * 1024;
 pub(crate) const REQUEST_LIMIT: usize = 64 * 1024;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 
+// Match the desktop's app_data_dir without initializing Tauri or opening a
+// database. Only a credential call needs a vault, never discovery or workspace.
+const APP_IDENTIFIER: &str = "com.skillrepotracker.desktop";
+
+pub(crate) fn current_vault() -> Result<(PathBuf, String), &'static str> {
+    let root = dirs::data_dir()
+        .ok_or("vault_unavailable")?
+        .join(APP_IDENTIFIER)
+        .join("credentials");
+    let id = current_vault_id(&root)?;
+    Ok((root, id))
+}
+
+fn current_vault_id(root: &Path) -> Result<String, &'static str> {
+    match read_root_identity(root) {
+        Ok((true, id)) if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(id),
+        _ => Err("vault_unavailable"),
+    }
+}
+
 pub(crate) fn verify_root(root: &Path, vault_id: &str) -> Result<(), &'static str> {
-    if !root.is_absolute()
-        || !crate::credential_auth::valid_id(vault_id)
-        || fs::canonicalize(root).map_err(|_| "root_unavailable")? != root
-    {
+    if !crate::credential_auth::valid_id(vault_id) || read_root_identity(root)?.1 != vault_id {
+        return Err("invalid_e0_root");
+    }
+    Ok(())
+}
+
+fn read_root_identity(root: &Path) -> Result<(bool, String), &'static str> {
+    if !root.is_absolute() || fs::canonicalize(root).map_err(|_| "root_unavailable")? != root {
         return Err("invalid_e0_root");
     }
     private_path(root, true)?;
-    let product = production_root(root, vault_id)?;
+    let product = production_root(root)?;
     let marker_path = root.join(if product {
         "vault.json"
     } else {
@@ -42,13 +66,14 @@ pub(crate) fn verify_root(root: &Path, vault_id: &str) -> Result<(), &'static st
     } else {
         "srt-credential-e0-v1"
     };
+    let vault_id = marker["vaultId"].as_str().ok_or("invalid_e0_root")?;
     if marker != serde_json::json!({"schema":schema,"vaultId":vault_id}) {
         return Err("invalid_e0_root");
     }
-    Ok(())
+    Ok((product, vault_id.to_owned()))
 }
 
-pub(crate) fn production_root(root: &Path, _vault_id: &str) -> Result<bool, &'static str> {
+pub(crate) fn production_root(root: &Path) -> Result<bool, &'static str> {
     let product = root.join("vault.json").exists();
     let fixture = root.join("e0-vault.json").exists();
     if product == fixture {

@@ -2,7 +2,7 @@
 
 ## 近期版本
 
-- [1.5.0 候选版](docs/releases/v1.5.0.md)增加工作区 MCP、可配置的 DeepSeek 备注与 Antigravity 共享目标。
+- [1.5.0 候选版](docs/releases/v1.5.0.md)用一个 `skill_repo_tracker` MCP 服务接入凭据库（4 个工具）或全部能力（68 个工具）。工作区访问与凭据共享分别授权。旧版迁移见[接入指南](docs/workspace-agent.md)。本版还增加可配置的 DeepSeek 备注与 Antigravity 共享目标。
 - [1.4.2](docs/releases/v1.4.2.md)完善任务失败诊断和备份冲突处理。
 - [1.4.1](docs/releases/v1.4.1.md)和 [1.4.0](docs/releases/v1.4.0.md)记录凭据功能及验收状态。
 
