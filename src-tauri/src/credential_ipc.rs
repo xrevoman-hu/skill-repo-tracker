@@ -155,6 +155,10 @@ impl LocalAddress {
     pub(crate) fn workspace() -> Self {
         Self(endpoint_directory(Path::new("workspace"), "tracker-v1"))
     }
+    #[cfg(test)]
+    pub(crate) fn isolated(owner: &tempfile::TempDir) -> Self {
+        Self(owner.path().join("workspace"))
+    }
     pub(crate) fn bind_listener(self) -> Result<Endpoint, &'static str> {
         let directory = self.0;
         if !directory.exists() {

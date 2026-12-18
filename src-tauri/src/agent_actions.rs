@@ -99,7 +99,31 @@ fn live(flag: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn confirm(app: &AppHandle, tool: &Tool, args: &Value, flag: &AtomicBool) -> Result<(), String> {
+// Keep native UI effects separate from the shared consent and session checks.
+pub(super) trait Desktop {
+    fn handle(&self) -> Option<&AppHandle>;
+    fn ask(&self, message: String) -> Result<bool, &'static str>;
+}
+
+impl Desktop for AppHandle {
+    fn handle(&self) -> Option<&AppHandle> {
+        Some(self)
+    }
+
+    fn ask(&self, message: String) -> Result<bool, &'static str> {
+        Ok(self
+            .dialog()
+            .message(message)
+            .title("Skill Repo Tracker · 确认 Agent 操作")
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "允许此次操作".into(),
+                "取消".into(),
+            ))
+            .blocking_show())
+    }
+}
+
+fn confirm(app: &dyn Desktop, tool: &Tool, args: &Value, flag: &AtomicBool) -> Result<(), String> {
     let warning=match tool.name{
         "install_skill"|"update_skill"|"restore_skill"|"sync_skill"|"sync_installed_skills"|"update_skill_sync_targets"|"confirm_skill_update_conflict"=>"将写入技能目录，可能覆盖或清理已登记的工具副本。",
         "update_notes"=>"将清空下列对象的备注。请核对后允许整批写入。",
@@ -118,15 +142,7 @@ fn confirm(app: &AppHandle, tool: &Tool, args: &Value, flag: &AtomicBool) -> Res
         return Err("confirmation_too_large".into());
     }
     live(flag)?;
-    let accepted = app
-        .dialog()
-        .message(format!("{warning}\n\nsrt_{}\n{details}", tool.name))
-        .title("Skill Repo Tracker · 确认 Agent 操作")
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "允许此次操作".into(),
-            "取消".into(),
-        ))
-        .blocking_show();
+    let accepted = app.ask(format!("{warning}\n\nsrt_{}\n{details}", tool.name))?;
     if !accepted {
         return Err("user_cancelled".into());
     }
@@ -193,10 +209,10 @@ pub(super) async fn execute(
     tool: &Tool,
     args: &Value,
     state: State<'_, AppState>,
-    app: Option<&AppHandle>,
+    app: &dyn Desktop,
     flag: &AtomicBool,
 ) -> Output {
-    let desktop = || app.ok_or("desktop_required");
+    let desktop = || app.handle().ok_or("desktop_required");
     live(flag)?;
     if matches!(tool.name, "import_migration_package" | "import_prompts_zip") {
         return import(desktop()?, state, tool, args, flag).await;
@@ -220,11 +236,11 @@ pub(super) async fn execute(
             })
             .collect();
         if !clear.is_empty() {
-            confirm(desktop()?, tool, &json!({"clear":clear}), flag)?;
+            confirm(app, tool, &json!({"clear":clear}), flag)?;
         }
     }
     if tool.access == Access::Confirm {
-        confirm(desktop()?, tool, args, flag)?;
+        confirm(app, tool, args, flag)?;
     }
     match tool.name {
         "list_repositories" => page(data(crate::list_repositories(state))?, args),

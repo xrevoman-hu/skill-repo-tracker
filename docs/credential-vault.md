@@ -1,7 +1,7 @@
 # 凭据库使用指南
 
-本文介绍 macOS 凭据库（自 1.4.0 引入）和 1.5.0 候选版的 Agent 接入方式。
-早期版本的[验收状态](#验收状态)仅覆盖当时的客户端和入口。正式下载以 [README](../README.md) 为准。
+本文介绍 macOS 凭据库（自 1.4.0 引入）和 1.5.0 的 Agent 接入方式。
+[验收状态](#验收状态)按应用版本和客户端分别记录。下载与发布状态见 [v1.5.0 Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0)。
 
 1.5.0 用[一个本机 MCP 服务](workspace-agent.md)接入凭据库和工作区。两项权限独立，
 开启工作区访问不会授予读凭据权限。重置访问码、加密备份和恢复入口收在凭据维护区。
@@ -98,6 +98,15 @@ SSH 可登录、证书受公共信任、主机名匹配、未被吊销或可以�
 
 ## 验收状态
 
+### v1.5.0 单服务接入
+
+在 `v1.5.0-rc.3` 上，Codex CLI 的隔离配置分别发现 4 个和 68 个工具。
+选择全部能力并重启 Codex Desktop 后，当前会话只加载了一个 Skill Repo Tracker 服务，
+共 68 个工具。通过该服务读取应用版本返回 `1.5.0`，用虚构关键词检索凭据正常返回 0 条。
+这次检查未读取秘密字段、申请文件租约或连接外部服务器。正式包的签名和下载另行验收。
+
+### v1.4.0 凭据功能历史记录
+
 截至 2026-10-23，以下结果来自本机合成凭据验收。PASS 仅覆盖列出的候选版本和通道，
 不代表远端 SSH 登录或任意客户端配置，也不替代正式包的构建、签名与远端下载复核。
 macOS 凭据 GUI 的本轮候选验收与测试资源清理已完成。
@@ -131,5 +140,4 @@ In 1.5.0, configure one `skill_repo_tracker` service. Choose `vault` for 4 crede
 those 4 plus 64 workspace tools. The latter works without a vault for authorized workspace operations.
 Vault sharing and workspace access have separate controls. Unlock manually after reopening the app.
 Reconnect MCP after switching vaults. Returned secrets may enter Agent history. File leases expire,
-while explicit exports remain user-managed. The [acceptance matrix](#验收状态) covers earlier candidates
-and their tested clients. Windows remains blocked.
+while explicit exports remain user-managed. The [acceptance matrix](#验收状态) distinguishes the v1.5.0 single-server checks from earlier vault tests. Windows remains blocked.

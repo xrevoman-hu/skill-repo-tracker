@@ -69,6 +69,15 @@ pub fn tools() -> Value {
 
 // Validate in the GUI process even if a client bypasses MCP discovery.
 pub fn dispatch(app: &AppHandle, flag: &AtomicBool, request: &Value) -> Value {
+    dispatch_request(app.state(), app, flag, request)
+}
+
+fn dispatch_request(
+    state: State<'_, AppState>,
+    desktop: &dyn agent_actions::Desktop,
+    flag: &AtomicBool,
+    request: &Value,
+) -> Value {
     let args = &request["arguments"];
     let name = request["name"].as_str().unwrap_or_default();
     let response = agent_tools::resolve(name, args)
@@ -78,11 +87,7 @@ pub fn dispatch(app: &AppHandle, flag: &AtomicBool, request: &Value) -> Value {
                 return Err("workspace_disabled".into());
             }
             tauri::async_runtime::block_on(agent_actions::execute(
-                &tool,
-                args,
-                app.state::<AppState>(),
-                Some(app),
-                flag,
+                &tool, args, state, desktop, flag,
             ))
         });
     if !flag.load(Ordering::Acquire) {

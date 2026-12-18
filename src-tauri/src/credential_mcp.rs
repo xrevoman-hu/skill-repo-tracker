@@ -62,12 +62,26 @@ fn product_arguments(args: &[OsString]) -> Result<(PathBuf, String), &'static st
 
 pub(crate) fn dispatch_from_env() -> Option<Result<(), &'static str>> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if let Some(scope) = scoped_arguments(&args) {
+    dispatch(
+        &args,
+        io::stdin().lock(),
+        io::stdout().lock(),
+        crate::credential_ipc::current_vault,
+    )
+}
+
+fn dispatch(
+    args: &[OsString],
+    input: impl io::BufRead,
+    output: impl io::Write,
+    mut current_vault: impl FnMut() -> Result<(PathBuf, String), &'static str>,
+) -> Option<Result<(), &'static str>> {
+    if let Some(scope) = scoped_arguments(args) {
         return Some(scope.and_then(|scope| {
             let mut bound = None;
             let mut access = None;
-            serve(Protocol::with_scope(scope), |name, args| {
-                let current = crate::credential_ipc::current_vault()?;
+            serve(input, output, Protocol::with_scope(scope), |name, args| {
+                let current = current_vault()?;
                 let (root, id) = bind_vault(&mut bound, current, args)?;
                 forward(root, id, true, &mut access, name, args)
             })
@@ -78,9 +92,12 @@ pub(crate) fn dispatch_from_env() -> Option<Result<(), &'static str>> {
         .any(|arg| arg.as_encoded_bytes().starts_with(b"--tracker"))
     {
         return Some(if args.len() == 1 && args[0] == "--tracker-mcp" {
-            serve(Protocol::with_scope(Scope::LegacyWorkspace), |_, _| {
-                Err("unknown_tool")
-            })
+            serve(
+                input,
+                output,
+                Protocol::with_scope(Scope::LegacyWorkspace),
+                |_, _| Err("unknown_tool"),
+            )
         } else {
             Err("invalid_workspace_arguments")
         });
@@ -89,14 +106,14 @@ pub(crate) fn dispatch_from_env() -> Option<Result<(), &'static str>> {
         return None;
     }
     Some((|| {
-        let (root, id) = product_arguments(&args)?;
+        let (root, id) = product_arguments(args)?;
         // A generated path is not an authorization bypass. Validate the exact
         // private root and product marker before connecting; never create either.
         crate::credential_ipc::verify_root(&root, &id)?;
         if !crate::credential_ipc::production_root(&root)? {
             return Err("product_vault_required");
         }
-        serve_vault(&root, &id, true)
+        serve_vault(input, output, &root, &id, true)
     })())
 }
 
@@ -474,30 +491,38 @@ impl Protocol {
 pub(crate) fn run(root: &Path, vault_id: &str) -> Result<(), &'static str> {
     crate::credential_ipc::verify_root(root, vault_id)?;
     serve_vault(
+        io::stdin().lock(),
+        io::stdout().lock(),
         root,
         vault_id,
         crate::credential_ipc::production_root(root)?,
     )
 }
 
-fn serve_vault(root: &Path, vault_id: &str, product: bool) -> Result<(), &'static str> {
+fn serve_vault(
+    input: impl io::BufRead,
+    output: impl io::Write,
+    root: &Path,
+    vault_id: &str,
+    product: bool,
+) -> Result<(), &'static str> {
     let protocol = if product {
         Protocol::with_scope(Scope::LegacyVault)
     } else {
         Protocol::new()
     };
     let mut access = None;
-    serve(protocol, |name, args| {
+    serve(input, output, protocol, |name, args| {
         forward(root, vault_id, product, &mut access, name, args)
     })
 }
 
 fn serve(
+    mut input: impl io::BufRead,
+    mut output: impl io::Write,
     mut protocol: Protocol,
     mut forward_call: impl FnMut(&str, &Value) -> Result<Value, &'static str>,
 ) -> Result<(), &'static str> {
-    let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
     loop {
         let value = match crate::credential_ipc::read_request(&mut input) {
             Ok(Some(value)) => value,

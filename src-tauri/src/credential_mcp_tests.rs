@@ -180,10 +180,14 @@ fn local(protocol: &mut Protocol, request: Value) -> Option<Value> {
     )
 }
 
-fn initialize(protocol: &mut Protocol) -> Value {
-    let init = local(protocol, json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+fn handshake() -> Value {
+    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
         "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}
-    }})).unwrap();
+    }})
+}
+
+fn initialize(protocol: &mut Protocol) -> Value {
+    let init = local(protocol, handshake()).unwrap();
     assert!(local(
         protocol,
         json!({"jsonrpc":"2.0","method":"notifications/initialized"})
@@ -194,6 +198,161 @@ fn initialize(protocol: &mut Protocol) -> Value {
 
 fn call(name: &str, arguments: Value) -> Value {
     json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}})
+}
+
+fn stdio_input(requests: impl IntoIterator<Item = Value>) -> Vec<u8> {
+    let mut input = Vec::new();
+    for request in [
+        handshake(),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    ]
+    .into_iter()
+    .chain(requests)
+    {
+        crate::credential_ipc::write_line(&mut input, &request).unwrap();
+    }
+    input
+}
+
+fn replies(mut bytes: &[u8]) -> Vec<Value> {
+    let mut rows = Vec::new();
+    while let Some(row) = crate::credential_ipc::read_line(&mut bytes).unwrap() {
+        rows.push(row);
+    }
+    rows
+}
+
+fn no_vault() -> Result<(PathBuf, String), &'static str> {
+    panic!("unexpected lookup of the current vault")
+}
+
+#[test]
+fn stdio_scopes_route_only_valid_requests_and_recover_after_parse_errors() {
+    let mut input = b"not-json\n".to_vec();
+    input.extend(stdio_input([
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        call("srt_credentials_lease_file", json!({"recordId":"record"})),
+        call(
+            "srt_credentials_read_fields",
+            json!({"vaultId":"wrong","recordId":"record","fields":["name"]}),
+        ),
+        call("srt_credentials_search", json!({"limit":1})),
+        json!({"jsonrpc":"2.0","id":"final","method":"ping"}),
+    ]));
+    for (scope, count) in [("vault", 4), ("all", 68)] {
+        let mut output = Vec::new();
+        let mut lookups = 0;
+        let result = dispatch(
+            &args(&["--mcp", "--scope", scope]),
+            input.as_slice(),
+            &mut output,
+            || {
+                lookups += 1;
+                match lookups {
+                    1 => Ok((PathBuf::from("/fixture"), "a".repeat(64))),
+                    _ => Err("vault_unavailable"),
+                }
+            },
+        );
+        assert_eq!(result, Some(Ok(())));
+        assert_eq!(lookups, 2);
+        let rows = replies(&output);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0]["error"]["code"], -32700);
+        assert_eq!(rows[0]["id"], Value::Null);
+        assert_eq!(
+            rows[1]["result"]["serverInfo"]["name"],
+            "skill_repo_tracker"
+        );
+        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), count);
+        for (row, code) in rows[3..6].iter().zip([
+            "vault_id_required",
+            "vault_id_mismatch",
+            "vault_unavailable",
+        ]) {
+            assert_eq!(row["result"]["isError"], true);
+            assert!(row["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with(code));
+        }
+        assert_eq!(rows[6], json!({"jsonrpc":"2.0","id":"final","result":{}}));
+    }
+}
+
+#[test]
+fn stdio_fails_closed_on_truncated_or_oversized_frames_and_broken_output() {
+    let command = args(&["--mcp", "--scope", "vault"]);
+    let mut oversized = vec![b' '; crate::credential_ipc::REQUEST_LIMIT];
+    oversized.push(b'\n');
+    oversized.extend(stdio_input([]));
+    for input in [b"{}".as_slice(), oversized.as_slice()] {
+        let mut output = Vec::new();
+        assert_eq!(
+            dispatch(&command, input, &mut output, no_vault),
+            Some(Err("frame_limit_exceeded"))
+        );
+        assert!(output.is_empty());
+    }
+    assert_eq!(
+        dispatch(
+            &command,
+            stdio_input([]).as_slice(),
+            &mut [0u8; 0][..],
+            no_vault
+        ),
+        Some(Err("output_unavailable"))
+    );
+}
+
+#[test]
+fn legacy_stdio_uses_only_its_own_registry_and_rejects_fixture_vaults() {
+    use std::os::unix::fs::PermissionsExt;
+    let owner = tempfile::tempdir().unwrap();
+    let root = owner.path().canonicalize().unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let id = "a".repeat(64);
+    let vault = args(&[
+        "--credential-mcp",
+        "--root",
+        root.to_str().unwrap(),
+        "--vault-id",
+        &id,
+    ]);
+    let input = stdio_input([json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})]);
+    let no_input = |argv: &[OsString]| dispatch(argv, io::empty(), io::sink(), no_vault);
+    assert_eq!(no_input(&[]), None);
+    assert_eq!(no_input(&args(&["--credential-host"])), None);
+    assert_eq!(
+        no_input(&args(&["--tracker-mcp", "extra"])),
+        Some(Err("invalid_workspace_arguments"))
+    );
+    assert_eq!(
+        no_input(&args(&["--mcp", "--scope", "all", "--tracker-mcp"])),
+        Some(Err("invalid_mcp_arguments"))
+    );
+    let marker = |file: &str, schema: &str| {
+        let mut target = crate::credential_ipc::create_private(&root.join(file)).unwrap();
+        serde_json::to_writer(&mut target, &json!({"schema":schema,"vaultId":id})).unwrap();
+    };
+    marker("e0-vault.json", "srt-credential-e0-v1");
+    assert_eq!(no_input(&vault), Some(Err("product_vault_required")));
+    std::fs::remove_file(root.join("e0-vault.json")).unwrap();
+    marker("vault.json", "srt-credential-v1");
+    for (command, name, count) in [
+        (vault, "srt-credentials", 4),
+        (args(&["--tracker-mcp"]), "srt-workspace", 64),
+    ] {
+        let mut output = Vec::new();
+        assert_eq!(
+            dispatch(&command, input.as_slice(), &mut output, no_vault),
+            Some(Ok(()))
+        );
+        let rows = replies(&output);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["result"]["serverInfo"]["name"], name);
+        assert_eq!(rows[1]["result"]["tools"].as_array().unwrap().len(), count);
+    }
 }
 
 #[test]

@@ -2958,6 +2958,34 @@ fn github_and_repository_commands_preserve_one_note_across_tracking_refresh_and_
     assert!(add("main", initial).ok);
     assert_eq!(refresh().note, initial);
 
+    let apply = |mode: &str, before: &str, after: &str| {
+        agent_notes::apply_note_changes(
+            serde_json::json!({
+                "mode":mode, "changes":[{
+                    "target":"githubRepository", "accountId":account_id,
+                    "fullName":"octocat/Hello-World", "expectedNote":before, "note":after
+                }]
+            }),
+            app.state(),
+        )
+    };
+    let conflict = apply("batch", "", edited).error.unwrap();
+    assert_eq!(conflict.code, "note_conflict");
+    assert_eq!(conflict.details.as_deref(), Some("0"));
+    assert_eq!(
+        apply("single", initial, "  ").error.unwrap().code,
+        "invalid_arguments"
+    );
+    assert_eq!(
+        apply("single", initial, initial).data.unwrap()["unchanged"],
+        1
+    );
+    assert_eq!(apply("single", initial, edited).data.unwrap()["updated"], 1);
+    assert_eq!(refresh().note, edited);
+    let branches = list_repositories(app.state()).data.unwrap();
+    assert_eq!(branches.len(), 2);
+    assert!(branches.iter().all(|repo| repo.note == edited));
+
     state
         .db
         .lock()
@@ -2967,7 +2995,7 @@ fn github_and_repository_commands_preserve_one_note_across_tracking_refresh_and_
          BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
         )
         .unwrap();
-    assert!(write_github(initial, "").ok);
+    assert!(write_github(edited, "").ok);
     assert_eq!(add("rejected", edited).error.unwrap().code, "sqlite_error");
     assert_eq!(list_repositories(app.state()).data.unwrap().len(), 2);
     assert_eq!(refresh().note, "");
@@ -4144,6 +4172,34 @@ fn settings_snapshot_for_test(settings: &AppSettings) -> SavedSettings {
         "autoBackupEnabled": settings.auto_backup_enabled
     }))
     .unwrap()
+}
+
+#[test]
+fn directory_settings_commit_together_and_keep_the_legacy_library_path_in_sync() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let root = sandbox.path().canonicalize().unwrap();
+    let app = tauri::test::mock_builder()
+        .manage(AppState::new(root.join("data")).unwrap())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let initial = get_settings(app.state()).data.unwrap();
+    let backups = root.join("backups");
+    let library = root.join("library");
+    let request = serde_json::from_value(serde_json::json!({
+        "backupRoot": backups, "skillLibraryRoot": library, "syncBackupKeep": 99
+    }))
+    .unwrap();
+    assert!(update_settings(request, settings_snapshot_for_test(&initial), app.state()).ok);
+    let saved = get_settings(app.state()).data.unwrap();
+    assert_eq!(saved.backup_root, path_string(&backups));
+    assert_eq!(saved.skill_library_root, path_string(&library));
+    assert_eq!(saved.sync_backup_keep, 50);
+    assert!(backups.is_dir() && library.is_dir());
+    let state = app.state::<AppState>();
+    assert_eq!(
+        get_setting(&state.db.lock().unwrap(), "skills_root").unwrap(),
+        Some(saved.skill_library_root)
+    );
 }
 
 #[test]

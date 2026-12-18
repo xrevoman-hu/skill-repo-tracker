@@ -1,6 +1,54 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
+#[test]
+fn settings_and_drafts_report_busy_before_keychain_or_network_access() {
+    use tauri::{async_runtime::block_on, Manager};
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let app = tauri::test::mock_builder()
+        .manage(AppState::new(sandbox.path().join("data")).unwrap())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let state = app.state::<AppState>();
+    let guard = state.credential_lock.acquire().unwrap();
+    let settings_error = |action: &str| {
+        block_on(deepseek_settings(json!({"action":action}), app.state()))
+            .unwrap()
+            .error
+            .unwrap()
+            .code
+    };
+    assert_eq!(settings_error("unknown"), "deepseek_config_invalid");
+    assert_eq!(settings_error("test"), "deepseek_busy");
+    let request = serde_json::from_value(json!({
+        "mode":"single","items":[{"target":"skill","id":"synthetic"}]
+    }))
+    .unwrap();
+    let response = block_on(deepseek_notes(request, app.state())).unwrap();
+    assert_eq!(response.error.unwrap().code, "deepseek_busy");
+    drop(guard);
+    assert_eq!(
+        with_locked_config(&state, |db, _| get_config(db)).unwrap(),
+        DeepSeekConfig::default()
+    );
+}
+
+#[test]
+fn locally_rejected_auth_header_returns_only_the_generic_transport_error() {
+    // Invalid header bytes force the request builder to fail before any transport.
+    let key = "synthetic\r\ninvalid";
+    assert!(reqwest::header::HeaderValue::from_str(key).is_err());
+    let completion = Completion {
+        key: key.to_owned(),
+        body: json!({}),
+    };
+    let error = tauri::async_runtime::block_on(completion.send()).unwrap_err();
+    assert_eq!(error.code, "deepseek_network");
+    assert!(error.details.is_none());
+    assert!(!error.message.contains("synthetic"));
+}
+
 #[derive(Default)]
 struct Keys {
     value: RefCell<Option<String>>,

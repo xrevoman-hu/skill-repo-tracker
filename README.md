@@ -4,12 +4,13 @@
 
 本地管理 Skills、提示词和 GitHub 仓库。Local-first Skills, prompts, and GitHub repository management for macOS.
 
-**[v1.4.2 · 下载与发布状态 / Downloads and release status](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.4.2)** · [版本说明 / Release notes](docs/releases/v1.4.2.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
+**[v1.5.0 · 下载与发布状态 / Downloads and release status](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0)** · [版本说明 / Release notes](docs/releases/v1.5.0.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
 
-`1.4.2` 修复任务失败诊断、同名远端备份冲突与依赖审计发现的问题；下载资产与发布状态以对应 Release 页面为准。
-Version `1.4.2` improves task failure diagnostics, fixes backup filename conflicts and addresses audited dependency issues. Download assets and publication status are listed on its Release page.
+`1.5.0` 支持用一个 MCP 服务接入凭据库和工作区、用 DeepSeek 起草备注，以及向 Antigravity App 和 IDE 同步技能。下载与发布状态以对应 Release 页面为准。
 
-`1.4.0` 新增本地凭据库，`1.4.1` 修复发布说明预检；下载资产以对应 Release 页为准。Version `1.4.0` adds a local credential vault; `1.4.1` fixes release-note preflight. Download assets are listed on its Release page. [凭据库使用指南 / Credential vault guide](docs/credential-vault.md) · [候选验收与限制 / Candidate acceptance and limitations](docs/credential-vault.md#验收状态)
+Version `1.5.0` connects the vault and workspace through one MCP server, adds optional DeepSeek note drafts and syncs Skills to Antigravity App and IDE. Check the Release page for availability.
+
+[Agent 接入 / Agent setup](docs/workspace-agent.md) · [凭据库 / Credential vault](docs/credential-vault.md) · [验收与限制 / Acceptance and limitations](docs/credential-vault.md#验收状态) · [历史版本 / Previous versions](RELEASE_NOTES.md)
 
 macOS 12+ · Apple Silicon（arm64）。安装包为 **ad-hoc 签名测试分发，不是 Developer ID 签名，未经过 Apple notarization**；首次打开方式见下文。The installer is ad-hoc signed, not Developer ID signed, and not Apple notarized; first-launch instructions are below.
 
@@ -53,13 +54,12 @@ Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHu
 
 Skill Repo Tracker 的做法是：所有 Skill 先进入一个独立主库，再按你的选择发布到工具目录。主库默认在 `~/SkillRepoTracker/skills`，当前默认发布到 Claude Code 和 Codex。Antigravity App / IDE、OpenCode、OpenClaw、Hermes 可以手动勾选，但不会默认打开。
 
-当前源码为 `v1.5.0` 候选版，适用于 Apple Silicon、macOS 12+。上方下载入口为已发布的 v1.4.2。
-
-### 1.5.0 候选版
+### v1.5.0 更新
 
 - GitHub 和仓库共用备注，先写后追踪也会保留。在这两页与技能页的详情中用「AI 备注」单独起草或重写。页头批量操作只补空白，每次最多 20 项，预览后保存。
-- 在设置 → AI 备注中配置 DeepSeek 官方 API 和写作提示词。默认 Flash，思考开启、等级高。密钥在系统钥匙串，模型和写作偏好保存在本机 SQLite。只有主动测试或生成时才调用，可能产生费用。
+- 在「设置 → AI 备注」中配置 DeepSeek 官方 API 和写作提示词。默认 Flash，思考开启、等级高。密钥在系统钥匙串，模型和写作偏好保存在本机 SQLite。连接测试和生成都可能计费。生成时会发送写作提示词、所选条目的名称、描述和索引摘录，请先排除敏感内容。
 - 在“设置 → Agent 接入 → 接入说明”或凭据页只需配置一个 MCP 服务 `skill_repo_tracker`。“仅接入凭据库”提供 4 个工具，“同时接入全部能力”提供 68 个工具，含 64 个工作区工具。工作区访问和凭据共享分别授权。只用工作区时可选全部，无需建库或开启共享。
+- 工作区访问每次启动默认关闭。开启后，同一系统用户下能启动本应用的其他本机进程也能操作工作区。
 - 旧版入口仍可用。迁移时先核对差异，经用户确认后替换为一项，避免重复配置。见[接入指南与 Codex 示例](docs/workspace-agent.md)、[产品需求与验收条件](docs/PRD/产品需求.md)和[版本说明](docs/releases/v1.5.0.md)。
 - Antigravity App 和 IDE 共用一个目标。原 Gemini 选项已移除，旧副本保留。升级后请按需勾选并保存新目标。
 
@@ -70,7 +70,7 @@ Skill Repo Tracker 的做法是：所有 Skill 先进入一个独立主库，再
 - 卡片“使用”复制记录定位信息；凭据页右上角和设置中的“Agent 接入说明”共用同一弹窗，只生成所选客户端的文档，不包含密码或访问码。开启共享后，同一电脑、同一系统用户的已配置 Agent 可读取现有和以后新增的全部凭据；返回的秘密可能进入 Agent 上下文与历史。
 - 设置提供共享开关、访问码重置、主密码修改及独立加密备份恢复。每次重新打开应用仍须手动解锁。SSH 文件按需以限时租约交给本机工具，显式导出的副本由用户保管。
 
-macOS `rc.4` 凭据 GUI 已完成本轮候选验收；Agent 的读取、文件消费和独立口令输入按实测候选分别记录，仍有部分能力与环境阻断。候选结果不替代正式包的构建、签名与远端下载复核。详见[验收状态](docs/credential-vault.md#验收状态)与[版本说明](docs/releases/v1.4.1.md)。
+macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读取、文件消费和独立口令输入结果按实际测试版本分别记录。详见[验收状态](docs/credential-vault.md#验收状态)与[版本说明](docs/releases/v1.4.1.md)。
 
 ### v1.3.0 更新
 
@@ -193,7 +193,7 @@ Cargo fmt、Clippy `-D warnings`、Rust tests 和 Git diff 检查。`CI / verify
 
 这种包可以挂载、复制到 `/Applications` 并本机验证，但不是 Apple notarized 公开安装包。首次打开时，macOS 可能提示无法验证开发者；测试用户需要右键打开，或在“系统设置 -> 隐私与安全性”里选择“仍要打开”。安装测试包时请注意：
 
-1. 从对应的 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.4.2) 获取 `Skill.Repo.Tracker_1.4.2_aarch64.dmg`。
+1. 在 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0) 核对版本和发布状态，下载 [Skill.Repo.Tracker_1.5.0_aarch64.dmg](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v1.5.0/Skill.Repo.Tracker_1.5.0_aarch64.dmg)。
 2. 双击打开 DMG，把 `Skill Repo Tracker.app` 拖入 `/Applications`。
 3. 首次启动如果提示“无法验证开发者”或类似安全提示，请在 Finder 里右键这个 App，选择“打开”，再在弹窗中确认“打开”。
 4. 如果右键打开仍被拦截，请进入“系统设置 -> 隐私与安全性”，在底部找到被拦截的 Skill Repo Tracker，点击“仍要打开”。
@@ -231,11 +231,15 @@ Skill Repo Tracker is a local-first macOS app for people who install, update, an
 
 Instead of treating Claude Code, Codex, Antigravity App / IDE, OpenCode, OpenClaw, or Hermes folders as the source of truth, the app keeps one independent Skill library at `~/SkillRepoTracker/skills`. Skills are installed there first, then copied to selected tool directories.
 
-The source tree targets the `v1.5.0` candidate for Apple Silicon, macOS 12+. The published download above remains v1.4.2.
+### v1.5.0 Highlights
 
-In 1.5.0, configure DeepSeek Flash and a writing prompt in Settings to review Chinese drafts. Single-item actions can rewrite a note. Batches skip existing notes and send at most 20 items per request. The key stays in Keychain.
+Configure DeepSeek Flash and a writing prompt in Settings to review Chinese drafts. Single-item actions can rewrite a note. Batches skip existing notes and send at most 20 items per request. The key stays in Keychain. Connection tests and drafts may incur charges. Exclude sensitive items before sending the prompt, selected names, descriptions and indexed excerpts to DeepSeek.
 
 Under Settings → Agent access → Connection guide, configure one MCP server named `skill_repo_tracker`. Choose **Credential vault only** for 4 tools or **All capabilities** for 68 tools, including 64 workspace tools. Allow workspace access for each desktop session. Vault sharing is independent and can stay off if you only need the workspace. Legacy entries still work. Review the differences and confirm before replacing them with one entry. See the [connection guide and Codex example](docs/workspace-agent.md).
+
+When you enable workspace access, any local process running as your OS user that can launch the app can also use the workspace.
+
+Antigravity App and IDE share a single sync target. The former Gemini option is gone. Existing copies remain in place. Select the new target in Settings if you want to sync to Antigravity.
 
 ### v1.4.0: local credential vault
 
@@ -244,7 +248,7 @@ Under Settings → Agent access → Connection guide, configure one MCP server n
 - Each card's Use button copies a record locator. The Agent guide produces only the selected client's instructions, without passwords or access codes. Sharing grants configured Agents on the same computer and OS user access to all existing and future records; returned secrets may enter Agent context and history.
 - Settings provide sharing, access-code reset, password change, encrypted backup and recovery. Reopening the app requires manual unlock. SSH files use expiring local leases; users manage explicitly exported copies.
 
-The macOS `rc.4` credential GUI has completed this candidate acceptance round. Agent reads, file consumption and independent passphrase input are recorded for the specific candidates and channels tested; partial results and environment blockers remain. Candidate results do not replace final-package build, signature and remote-download verification. See the [acceptance matrix](docs/credential-vault.md#验收状态) and [release notes](docs/releases/v1.4.1.md).
+The earlier macOS vault interface checks covered `v1.4.0-rc.4`. Results for credential reads, file use and independent passphrase input apply only to the clients and versions tested. See the [acceptance matrix](docs/credential-vault.md#验收状态) and [release notes](docs/releases/v1.4.1.md).
 
 ### v1.3.0 Highlights
 
@@ -304,7 +308,7 @@ This is suitable for GitHub Release test assets that users manually allow throug
 
 Install notes for the downloaded DMG:
 
-1. Obtain `Skill.Repo.Tracker_1.4.2_aarch64.dmg` from the corresponding [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.4.2).
+1. Check the [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0) for availability and download [Skill.Repo.Tracker_1.5.0_aarch64.dmg](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v1.5.0/Skill.Repo.Tracker_1.5.0_aarch64.dmg).
 2. Open the DMG and drag `Skill Repo Tracker.app` into `/Applications`.
 3. On first launch, macOS may block the app because it is ad-hoc signed. Control-click the app in Finder, choose Open, then confirm Open.
 4. If it is still blocked, open System Settings -> Privacy & Security and choose Open Anyway for Skill Repo Tracker.
