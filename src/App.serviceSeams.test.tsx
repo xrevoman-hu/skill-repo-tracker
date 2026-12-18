@@ -52,6 +52,14 @@ describe("App service seams", () => {
       autoCheckInterval: 60,
       autoCheckEnabled: false,
       autoBackupEnabled: false,
+    }, {
+      backupRoot: existingSettings.backupRoot,
+      skillLibraryRoot: existingSettings.skillLibraryRoot,
+      defaultSyncTargets: [],
+      syncBackupKeep: 5,
+      autoCheckInterval: 60,
+      autoCheckEnabled: false,
+      autoBackupEnabled: false,
     });
     await waitFor(() => {
       expect(backupRoot).toHaveValue("/normalized/backups");

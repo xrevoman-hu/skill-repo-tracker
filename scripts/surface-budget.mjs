@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { discoverCargoDependencySurface } from "./surface-budget-cargo.mjs";
+import { auditedDeepSeekPost } from "./deepseek-policy.mjs";
 import { discoverEntitlementSurface } from "./surface-budget-entitlements.mjs";
 import { discoverKeychainSurface } from "./surface-budget-keychain.mjs";
 import { discoverRuntimeInputSurface } from "./surface-budget-runtime-inputs.mjs";
@@ -270,8 +271,8 @@ function cspDirectives(csp) {
   return entries;
 }
 
-function externalGithubHosts(source) {
-  const masked = maskRustNonCode(source);
+function externalHosts(source) {
+  const { masked, hosts: modelHosts } = auditedDeepSeekPost(source, maskRustNonCode(source));
   const requestCandidates = [...masked.matchAll(/\bfn\s+github_request_allowed\s*\(/g)];
   const redirectCandidates = [...masked.matchAll(/\bfn\s+github_redirect_allowed\s*\(/g)];
   if (requestCandidates.length !== 1 || redirectCandidates.length !== 1) {
@@ -403,7 +404,10 @@ function externalGithubHosts(source) {
       "GitHub transport must remain the single hardened ReqwestGithubHttpAdapter",
     );
   }
-  return hosts;
+  if (hosts.includes("https://api.deepseek.com")) {
+    throw new Error("GitHub host allowlist cannot include DeepSeek");
+  }
+  return [...hosts, ...modelHosts];
 }
 
 export function discoverRepositorySurface(root) {
@@ -438,12 +442,18 @@ export function discoverRepositorySurface(root) {
       }
     }
   }
+  const settingsFields = [
+    ...rustStructFields(rustLib, "AppSettings"),
+    ...rustStructFields(rustLib, "UpdateSettingsRequest"),
+  ];
+  const commands = tauriCommands(rustLib);
+  if (commands.includes("deepseek::deepseek_settings")) {
+    const source = readFileSync(path.join(root, "src-tauri/src/deepseek.rs"), "utf8");
+    settingsFields.push(...rustStructFields(source, "DeepSeekConfig"));
+  }
   return {
-    settingsFields: uniqueSorted([
-      ...rustStructFields(rustLib, "AppSettings"),
-      ...rustStructFields(rustLib, "UpdateSettingsRequest"),
-    ]),
-    tauriCommands: uniqueSorted(tauriCommands(rustLib)),
+    settingsFields: uniqueSorted(settingsFields),
+    tauriCommands: uniqueSorted(commands),
     capabilityPermissions,
     tauriSecurityConfig: uniqueSorted(discoverTauriSecuritySurface(tauriConfig)),
     entitlementKeys: uniqueSorted(
@@ -451,7 +461,7 @@ export function discoverRepositorySurface(root) {
     ),
     cspDirectives: uniqueSorted(cspDirectives(tauriConfig?.app?.security?.csp)),
     externalHosts: uniqueSorted(
-      externalGithubHosts(readFileSync(path.join(root, "src-tauri/src/adapters.rs"), "utf8")),
+      externalHosts(readFileSync(path.join(root, "src-tauri/src/adapters.rs"), "utf8")),
     ),
     rustDependencies: discoverCargoDependencySurface(root),
     rustTaskSites: rustExecution.rustTaskSites,

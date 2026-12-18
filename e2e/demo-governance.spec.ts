@@ -281,6 +281,45 @@ test("失败任务重试被较新的仓库变更 supersede，并清理 optimisti
   expectNoExternalRequests();
 });
 
+test("设置最小窗口可见同步与接入入口，低频维护默认收起", async ({ page }, testInfo) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.setViewportSize({ width: 1120, height: 720 });
+  for (const language of ["zh", "en"]) {
+    const zh = language === "zh";
+    const appearance = zh ? "" : "&theme=dark&density=compact";
+    await page.goto(`/?tab=settings&lang=${language}${appearance}`);
+    const save = page.getByRole("button", { name: zh ? "保存设置" : "Save Settings" });
+    await expect(save).toBeInViewport();
+    await expect(page.getByRole("checkbox", { name: "Antigravity App / IDE" })).toBeInViewport();
+    await expect(page.getByRole("checkbox", { name: "Gemini" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: zh ? "AI 备注" : "AI notes" })).toBeInViewport();
+    const workspace = page.getByRole("region", { name: zh ? "本机工作区 MCP" : "Local workspace MCP" });
+    await expect(workspace).toBeInViewport();
+    await expect(workspace.getByRole("button")).toHaveCount(0);
+    const layout = page.locator(".settings-layout");
+    expect(await layout.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`settings-${language}-minimum-window.png`) });
+
+    const migration = page.getByText(zh ? "数据迁移" : "Data Migration", { exact: true });
+    const exportData = page.getByRole("button", { name: zh ? "导出数据" : "Export Data" });
+    await expect(exportData).toBeHidden();
+    await migration.press("Enter");
+    await expect(exportData).toBeVisible();
+    await migration.press("Enter");
+    await expect(exportData).toBeHidden();
+    const maintenance = page.getByText(zh ? "密码、备份与访问码" : "Password, backups and access code", { exact: true });
+    const restore = page.getByRole("button", { name: zh ? "恢复备份" : "Restore backup", exact: true });
+    await expect(restore).toBeHidden();
+    await maintenance.press("Space");
+    await expect(restore).toBeVisible();
+    await restore.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport();
+    expect(await layout.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`settings-${language}-vault.png`) });
+  }
+  expectNoExternalRequests();
+});
+
 test("设置从默认值保存并由服务回灌，切换页面后仍保持，且不访问外部服务", async ({ page }) => {
   const expectNoExternalRequests = await blockExternalRequests(page);
   await page.goto("/?lang=zh&tab=settings");

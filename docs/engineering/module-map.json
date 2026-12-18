@@ -142,6 +142,87 @@
   ],
   "modules": [
     {
+      "id": "rust-workspace-transport",
+      "runtime": "rust",
+      "layer": "rust-adapter",
+      "ownerRule": "docs/rules/permissions.md",
+      "decisions": ["docs/adr/0017-agent-workspace.md"],
+      "paths": ["src-tauri/src/agent_bridge.rs"]
+    },
+    {
+      "id": "rust-workspace",
+      "runtime": "rust",
+      "layer": "rust-composition",
+      "ownerRule": "docs/rules/permissions.md",
+      "decisions": [
+        "docs/adr/0017-agent-workspace.md",
+        "docs/adr/0018-deepseek-notes.md"
+      ],
+      "paths": [
+        "src-tauri/src/agent.rs",
+        "src-tauri/src/agent_actions.rs",
+        "src-tauri/src/agent_notes.rs",
+        "src-tauri/src/agent_tools.rs"
+      ]
+    },
+    {
+      "id": "rust-deepseek-notes",
+      "runtime": "rust",
+      "layer": "rust-composition",
+      "ownerRule": "docs/rules/data-security.md",
+      "decisions": [
+        "docs/adr/0018-deepseek-notes.md"
+      ],
+      "paths": [
+        "src-tauri/src/deepseek.rs"
+      ]
+    },
+    {
+      "id": "rust-sync-targets",
+      "runtime": "rust",
+      "layer": "rust-domain",
+      "ownerRule": "docs/rules/sync-filesystem.md",
+      "decisions": [
+        "docs/adr/0017-agent-workspace.md",
+        "docs/adr/0002-skill-library-and-safe-deletion.md"
+      ],
+      "paths": [
+        "src-tauri/src/sync_targets.rs"
+      ]
+    },
+    {
+      "id": "frontend-preference-sections",
+      "runtime": "frontend",
+      "layer": "frontend-feature-view",
+      "ownerRule": "docs/rules/permissions.md",
+      "decisions": [
+        "docs/adr/0017-agent-workspace.md",
+        "docs/adr/0018-deepseek-notes.md"
+      ],
+      "paths": [
+        "src/PreferenceSections.tsx",
+        "src/preferences.css",
+        "src/WorkspaceAgentSettings.tsx",
+        "src/DeepSeekSettings.tsx",
+        "src/DeepSeekNotes.tsx",
+        "src/deepseek.css"
+      ]
+    },
+    {
+      "id": "frontend-agent-contracts",
+      "runtime": "frontend",
+      "layer": "frontend-contract",
+      "ownerRule": "docs/rules/data-security.md",
+      "decisions": [
+        "docs/adr/0017-agent-workspace.md",
+        "docs/adr/0018-deepseek-notes.md"
+      ],
+      "paths": [
+        "src/workspaceAgent.ts",
+        "src/deepseek.ts"
+      ]
+    },
+    {
       "id": "frontend-entry",
       "runtime": "frontend",
       "layer": "frontend-entry",
@@ -159,7 +240,7 @@
         "docs/adr/0007-staged-modularization.md"
       ],
       "paths": [
-        "src/App.tsx", "src/AppSidebar.tsx", "src/RepositorySelectAll.tsx", "src/styles.css",
+        "src/App.tsx", "src/useSavedSettings.ts", "src/AppSidebar.tsx", "src/RepositorySelectAll.tsx", "src/styles.css",
         "src/TasksView.tsx", "src/taskDiagnostics.ts", "src/tasks.css"
       ]
     },
@@ -195,7 +276,7 @@
         "docs/adr/0005-prompt-export-and-migration.md",
         "docs/adr/0007-staged-modularization.md"
       ],
-      "paths": ["src/PromptsView.tsx", "src/prompts.css", "src/readGfm.ts"]
+      "paths": ["src/PromptsView.tsx", "src/prompts.css", "src/readGfm.ts", "src/GfmPreview.tsx"]
     },
     {
       "id": "frontend-app-service",
@@ -312,7 +393,7 @@
       "layer": "rust-composition",
       "ownerRule": "docs/rules/testing-release.md",
       "decisions": ["docs/adr/0007-staged-modularization.md"],
-      "paths": ["src-tauri/src/lib.rs", "src-tauri/src/task_diagnostics.rs"]
+      "paths": ["src-tauri/src/lib.rs", "src-tauri/src/settings_snapshot.rs", "src-tauri/src/task_diagnostics.rs"]
     },
     {
       "id": "rust-network-adapters",

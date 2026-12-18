@@ -119,6 +119,112 @@
   ],
   "assets": [
     {
+      "id": "adr-0017-agent-workspace",
+      "kind": "decision",
+      "path": "docs/adr/0017-agent-workspace.md",
+      "status": "active",
+      "checksum": "sha256:3143bcda9dce72db9a30aef3780674a808b66b59d90b0e8f27462d2644c6d59b",
+      "principles": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        7
+      ],
+      "reviewOnChange": [
+        "src-tauri/src/agent.rs",
+        "src-tauri/src/agent_actions.rs",
+        "src-tauri/src/agent_bridge.rs",
+        "src-tauri/src/agent_tools.rs",
+        "src-tauri/src/agent_notes.rs",
+        "src-tauri/src/settings_snapshot.rs",
+        "src/useSavedSettings.ts",
+        "src-tauri/src/sync_targets.rs",
+        "src-tauri/src/credential_mcp.rs",
+        "src-tauri/src/credential_ipc.rs",
+        "src/WorkspaceAgentSettings.tsx",
+        "src/App.tsx"
+      ],
+      "enforcement": {
+        "mode": "mixed",
+        "gates": [
+          "verify",
+          "ci"
+        ],
+        "evidence": [
+          {
+            "path": "src-tauri/src/agent_tests.rs",
+            "selector": "workspace_notes_are_atomic_and_reject_shared_aliases_and_stale_edits"
+          },
+          {
+            "path": "src-tauri/src/lib_tests.rs",
+            "selector": "github_and_repository_commands_preserve_one_note_across_tracking_refresh_and_retry"
+          },
+          {
+            "path": "src-tauri/src/agent_tests.rs",
+            "selector": "workspace_opt_in_cannot_revive_an_old_session"
+          },
+          {
+            "path": "src-tauri/src/credential_mcp_tests.rs",
+            "selector": "workspace_handshake_and_discovery_never_publish_vault_tools"
+          },
+          {
+            "path": "src-tauri/src/lib_tests.rs",
+            "selector": "antigravity_publishes_one_shared_copy_without_adopting_or_removing_gemini"
+          }
+        ]
+      }
+    },
+    {
+      "id": "adr-0018-deepseek-notes",
+      "kind": "decision",
+      "path": "docs/adr/0018-deepseek-notes.md",
+      "status": "active",
+      "checksum": "sha256:7d6614479d21b33a576107cfd32d89c8e5669607bae5e3cd08b7fed2ff64a727",
+      "principles": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        7
+      ],
+      "reviewOnChange": [
+        "src-tauri/src/deepseek.rs",
+        "src-tauri/src/adapters.rs",
+        "src/DeepSeekSettings.tsx",
+        "src/DeepSeekNotes.tsx",
+        "src/deepseek.ts",
+        "scripts/deepseek-policy.mjs"
+      ],
+      "enforcement": {
+        "mode": "mixed",
+        "gates": [
+          "verify",
+          "ci"
+        ],
+        "evidence": [
+          {
+            "path": "src-tauri/src/deepseek_tests.rs",
+            "selector": "deepseek_rejects_untrusted_output"
+          },
+          {
+            "path": "src-tauri/src/deepseek_tests.rs",
+            "selector": "deepseek_batch_rechecks_every_note_key_and_single_never_sends_prior_text"
+          },
+          {
+            "path": "src-tauri/src/deepseek_tests.rs",
+            "selector": "deepseek_commit_failure_restores_key"
+          },
+          {
+            "path": "src-tauri/src/agent_tests.rs",
+            "selector": "draft_batches_are_fill_only_even_at_one_item_and_conflicts_report_the_index"
+          }
+        ]
+      }
+    },
+    {
       "id": "adr-0015-surface-history-correction",
       "kind": "decision",
       "path": "docs/adr/0015-surface-history-correction.md",

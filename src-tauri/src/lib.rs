@@ -18,6 +18,11 @@ use walkdir::WalkDir;
 use zip::ZipArchive;
 
 mod adapters;
+#[doc(hidden)]
+pub mod agent;
+mod agent_actions;
+mod agent_notes;
+mod agent_tools;
 mod app_update;
 mod backup_fs;
 mod backup_paths;
@@ -33,6 +38,7 @@ mod credential_host_connection;
 #[doc(hidden)]
 pub mod credential_protocol;
 mod database;
+mod deepseek;
 mod github_accounts;
 mod github_auth;
 mod github_response;
@@ -44,10 +50,12 @@ mod prompt_zip;
 mod prompts;
 mod repository_backups;
 mod settings_directories;
+mod settings_snapshot;
 mod skill_hash;
 #[cfg(test)]
 #[path = "startup_guard_tests.rs"]
 mod startup_guard_tests;
+mod sync_targets;
 mod task_diagnostics;
 mod temp_artifacts;
 
@@ -65,10 +73,14 @@ use plugins::{scan_plugins_from_directory, scan_plugins_from_zip, sync_plugins, 
 use repository_backups::backup_repositories;
 #[cfg(test)]
 use repository_backups::backup_repositories_inner;
-use settings_directories::{
-    cleanup_created_settings_directories, create_settings_directory_tree, CreatedSettingsDirectory,
-};
+use settings_directories::create_settings_directory_tree;
+use settings_snapshot::{settings_error_with_directory_cleanup, SavedSettings};
 use skill_hash::{hash_directory, skill_hashes_from_zip};
+use sync_targets::{
+    check_target_root, checked_sync_destination, default_sync_target_ids, is_active_target,
+    parse_sync_targets, resolve_skill_sync_targets, serialize_sync_targets, sync_target_spec,
+    sync_target_specs, validate_sync_targets, LEGACY_AUTO_TARGETS,
+};
 use task_diagnostics::{format_error_for_log, load_ui_tasks};
 use temp_artifacts::{
     classify_sync_destination, cleanup_stale_temp_artifacts, unique_operation_id,
@@ -90,10 +102,6 @@ const PREVIEW_MAX_CHARS: usize = 120_000;
 const SEARCH_INDEX_MAX_CHARS: usize = 60_000;
 const DEFAULT_SYNC_BACKUP_KEEP: i64 = 5;
 const SKILL_LIBRARY_ROOT_HISTORY_KEY: &str = "skill_library_root_history";
-const SYNC_TARGET_IDS: [&str; 6] = [
-    "claude", "codex", "gemini", "opencode", "openclaw", "hermes",
-];
-const DEFAULT_SYNC_TARGET_IDS: [&str; 2] = ["claude", "codex"];
 const RETRY_ADD_REPOSITORY: &str = "add_repository";
 const RETRY_ADD_REPOSITORY_FROM_GITHUB: &str = "add_repository_from_github";
 const RETRY_ADD_LOCAL_REPOSITORY: &str = "add_local_repository";
@@ -219,6 +227,7 @@ impl From<prompt_migration::PromptMigrationError> for AppError {
 }
 
 struct AppState {
+    agent: agent::Session,
     db: Mutex<Connection>,
     db_path: PathBuf,
     adapters: AppAdapters,
@@ -333,6 +342,7 @@ impl AppState {
         }
 
         Ok(Self {
+            agent: agent::Session::default(),
             db: Mutex::new(conn),
             db_path,
             adapters,
@@ -875,12 +885,14 @@ pub struct AddRepositoryRequest {
     url: String,
     #[serde(default = "default_ref")]
     ref_name: String,
+    #[serde(skip_serializing)]
     note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateNoteRequest {
+    expected_note: String,
     target: String,
     id: Option<String>,
     account_id: Option<String>,
@@ -1247,13 +1259,6 @@ struct RemoteInfo {
     default_branch: String,
     resolved_ref: String,
     sha: String,
-}
-
-#[derive(Debug, Clone)]
-struct SyncTargetSpec {
-    id: &'static str,
-    label: &'static str,
-    path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -1889,9 +1894,8 @@ fn migrate_default_sync_targets(conn: &Connection, home: &Path) -> Result<(), Ap
         return Ok(());
     }
 
-    let current_targets = parse_sync_targets(Some(&raw_targets));
-    let legacy_auto_targets = existing_sync_target_ids(home);
-    if current_targets == legacy_auto_targets {
+    let current = serde_json::from_str::<HashSet<String>>(&raw_targets).ok();
+    if current == Some(existing_sync_target_ids(home)) {
         set_setting(
             conn,
             "default_sync_targets",
@@ -2095,7 +2099,7 @@ fn temp_artifact_cleanup_roots(conn: &Connection, home: &Path) -> Result<Vec<Pat
     candidates.extend(skill_library_root_history(conn)?);
     candidates.extend(
         sync_target_specs(home)
-            .into_iter()
+            .filter(|target| check_target_root(target.id, &target.path).is_ok())
             .map(|target| target.path),
     );
 
@@ -2202,44 +2206,8 @@ fn sync_backup_root(home: &Path) -> PathBuf {
     home.join("SkillRepoTracker").join("sync-backups")
 }
 
-fn sync_target_specs(home: &Path) -> Vec<SyncTargetSpec> {
-    vec![
-        SyncTargetSpec {
-            id: "claude",
-            label: "Claude Code",
-            path: home.join(".claude").join("skills"),
-        },
-        SyncTargetSpec {
-            id: "codex",
-            label: "Codex",
-            path: home.join(".codex").join("skills"),
-        },
-        SyncTargetSpec {
-            id: "gemini",
-            label: "Gemini",
-            path: home.join(".gemini").join("skills"),
-        },
-        SyncTargetSpec {
-            id: "opencode",
-            label: "OpenCode",
-            path: home.join(".config").join("opencode").join("skills"),
-        },
-        SyncTargetSpec {
-            id: "openclaw",
-            label: "OpenClaw",
-            path: home.join(".openclaw").join("skills"),
-        },
-        SyncTargetSpec {
-            id: "hermes",
-            label: "Hermes",
-            path: home.join(".hermes").join("skills"),
-        },
-    ]
-}
-
 fn sync_target_info(home: &Path) -> Vec<SyncTargetInfo> {
     sync_target_specs(home)
-        .into_iter()
         .map(|target| SyncTargetInfo {
             id: target.id.to_string(),
             label: target.label.to_string(),
@@ -2249,62 +2217,18 @@ fn sync_target_info(home: &Path) -> Vec<SyncTargetInfo> {
         .collect()
 }
 
-fn sync_target_spec(home: &Path, id: &str) -> Option<SyncTargetSpec> {
-    sync_target_specs(home)
-        .into_iter()
-        .find(|target| target.id == id)
-}
-
-fn existing_sync_target_ids(home: &Path) -> Vec<String> {
-    sync_target_specs(home)
-        .into_iter()
-        .filter(|target| target.path.exists())
-        .map(|target| target.id.to_string())
-        .collect()
-}
-
-fn default_sync_target_ids() -> Vec<String> {
-    DEFAULT_SYNC_TARGET_IDS
+fn existing_sync_target_ids(home: &Path) -> HashSet<String> {
+    LEGACY_AUTO_TARGETS
         .iter()
-        .map(|target| (*target).to_string())
+        .filter(|(_, directory)| home.join(directory).exists())
+        .map(|(id, _)| (*id).to_string())
         .collect()
-}
-
-fn normalize_sync_targets(targets: &[String]) -> Vec<String> {
-    let requested: HashSet<&str> = targets.iter().map(String::as_str).collect();
-    SYNC_TARGET_IDS
-        .iter()
-        .filter(|id| requested.contains(**id))
-        .map(|id| (*id).to_string())
-        .collect()
-}
-
-fn parse_sync_targets(raw: Option<&str>) -> Vec<String> {
-    raw.and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
-        .map(|items| normalize_sync_targets(&items))
-        .unwrap_or_default()
-}
-
-fn serialize_sync_targets(targets: &[String]) -> String {
-    serde_json::to_string(&normalize_sync_targets(targets)).unwrap_or_else(|_| "[]".to_string())
 }
 
 fn sync_targets_from_db(conn: &Connection) -> Result<Vec<String>, AppError> {
     Ok(parse_sync_targets(
         get_setting(conn, "default_sync_targets")?.as_deref(),
     ))
-}
-
-fn resolve_skill_sync_targets(
-    mode: &str,
-    custom_targets: &[String],
-    default_targets: &[String],
-) -> Vec<String> {
-    if mode == "custom" {
-        normalize_sync_targets(custom_targets)
-    } else {
-        normalize_sync_targets(default_targets)
-    }
 }
 
 fn expand_tilde(value: &str) -> PathBuf {
@@ -2390,25 +2314,6 @@ fn validate_directory_path_after_creation(
         writable,
         message,
     }
-}
-
-fn settings_error_with_directory_cleanup(
-    mut error: AppError,
-    created_directories: &[CreatedSettingsDirectory],
-) -> AppError {
-    let cleanup_errors = cleanup_created_settings_directories(created_directories);
-    if cleanup_errors.is_empty() {
-        return error;
-    }
-    let cleanup_details = format!(
-        "settings directory rollback could not remove every newly created directory: {}",
-        cleanup_errors.join("; ")
-    );
-    error.details = Some(match error.details {
-        Some(details) => format!("{details}; {cleanup_details}"),
-        None => cleanup_details,
-    });
-    error
 }
 
 fn parse_bool(value: Option<String>) -> bool {
@@ -3407,12 +3312,7 @@ fn load_ui_github_repositories(
             permissions: row.get::<_, Option<String>>(19)?.unwrap_or_default(),
             readme_search_text: row.get::<_, Option<String>>(20)?.unwrap_or_default(),
             tracked_repo_id: row.get(21)?,
-            note: load_user_note(
-                conn,
-                "repository",
-                &github_repository_note_key(&row.get::<_, String>(2)?, &row.get::<_, String>(3)?),
-            )
-            .unwrap_or_default(),
+            note: String::new(),
         })
     };
     let rows = if let Some(account_id) = account_id {
@@ -3422,7 +3322,10 @@ fn load_ui_github_repositories(
     };
     let mut repos = Vec::new();
     for row in rows {
-        repos.push(row?);
+        let mut repo = row?;
+        let key = github_repository_note_key(&repo.owner, &repo.repo);
+        repo.note = load_user_note(conn, "repository", &key)?;
+        repos.push(repo);
     }
     Ok(repos)
 }
@@ -4808,7 +4711,10 @@ fn sync_records_for_skill(
     })?;
     let mut records = Vec::new();
     for row in rows {
-        records.push(row?);
+        let record = row?;
+        if is_active_target(&record.target_id) {
+            records.push(record);
+        }
     }
     Ok(records)
 }
@@ -4921,14 +4827,34 @@ fn reconcile_skill_sync(
         return report;
     }
 
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    reconcile_skill_sync_at_home(conn, settings, skill, registry, &home, &source)
+}
+
+fn reconcile_skill_sync_at_home(
+    conn: &Connection,
+    settings: &AppSettings,
+    skill: &SkillRecord,
+    registry: &TempArtifactRegistry,
+    home: &Path,
+    source: &Path,
+) -> SyncReport {
+    let mut report = SyncReport::default();
     let desired_targets = resolve_skill_sync_targets(
         &skill.sync_targets_mode,
         &skill.sync_targets,
         &settings.default_sync_targets,
     );
     let desired_set: HashSet<&str> = desired_targets.iter().map(String::as_str).collect();
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let source_hash = match hash_directory(&source) {
+    let existing_records = match sync_records_for_skill(conn, &skill.id) {
+        Ok(records) => records,
+        Err(error) => {
+            report.failure_count += 1;
+            report.log.push(format_error_for_log(&skill.name, &error));
+            return report;
+        }
+    };
+    let source_hash = match hash_directory(source) {
         Ok(hash) => hash,
         Err(error) => {
             report.failure_count += 1;
@@ -4938,14 +4864,22 @@ fn reconcile_skill_sync(
     };
 
     for target_id in &desired_targets {
-        let Some(spec) = sync_target_spec(&home, target_id) else {
+        let Some(spec) = sync_target_spec(home, target_id) else {
             report.failure_count += 1;
             report.log.push(format!("unknown sync target {target_id}"));
             continue;
         };
-        let target_path = spec.path.join(&skill.name);
+        let target_path =
+            match checked_sync_destination(spec.id, &spec.path, &skill.name, &existing_records) {
+                Ok(path) => path,
+                Err(error) => {
+                    report.failure_count += 1;
+                    report.log.push(format_error_for_log(spec.id, &error));
+                    continue;
+                }
+            };
         match prepare_dir_replacement_from_source(
-            &source,
+            source,
             &target_path,
             spec.id,
             &skill.name,
@@ -4987,30 +4921,11 @@ fn reconcile_skill_sync(
         }
     }
 
-    let existing_records = match sync_records_for_skill(conn, &skill.id) {
-        Ok(records) => records,
-        Err(error) => {
-            report.failure_count += 1;
-            report.log.push(format_error_for_log(&skill.name, &error));
-            Vec::new()
-        }
-    };
     for record in existing_records {
         if desired_set.contains(record.target_id.as_str()) {
             continue;
         }
-        let skill_path = expand_tilde(&record.skill_path);
-        match backup_sync_target(
-            &record.target_id,
-            &skill.name,
-            &skill_path,
-            settings.sync_backup_keep,
-        )
-        .and_then(|backup| {
-            remove_path(&skill_path)?;
-            delete_sync_record(conn, &skill.id, &record.target_id)?;
-            Ok(backup)
-        }) {
+        match remove_sync_copy(conn, settings, skill, &record) {
             Ok(Some(backup)) => {
                 report.success_count += 1;
                 report.log.push(format!(
@@ -5047,6 +4962,37 @@ fn reconcile_skill_sync(
     report
 }
 
+fn remove_sync_copy(
+    conn: &Connection,
+    settings: &AppSettings,
+    skill: &SkillRecord,
+    record: &SkillSyncRecord,
+) -> Result<Option<PathBuf>, AppError> {
+    let target = settings
+        .available_sync_targets
+        .iter()
+        .find(|target| target.id == record.target_id && target.path == record.target_path)
+        .ok_or_else(|| AppError::new("sync_target_changed", "同步目录已变化，未删除副本。"))?;
+    let root = Path::new(&target.path);
+    let destination =
+        checked_sync_destination(&target.id, root, &skill.name, std::slice::from_ref(record))?;
+    if destination != Path::new(&record.skill_path) {
+        return Err(AppError::new(
+            "sync_path_changed",
+            "同步路径不符，未删除副本。",
+        ));
+    }
+    let backup = backup_sync_target(
+        &target.id,
+        &skill.name,
+        &destination,
+        settings.sync_backup_keep,
+    )?;
+    remove_path(&destination)?;
+    delete_sync_record(conn, &skill.id, &target.id)?;
+    Ok(backup)
+}
+
 fn remove_all_sync_targets_for_skill(
     conn: &Connection,
     settings: &AppSettings,
@@ -5070,18 +5016,7 @@ fn remove_all_sync_targets_for_skill(
         return report;
     }
     for record in records {
-        let skill_path = expand_tilde(&record.skill_path);
-        match backup_sync_target(
-            &record.target_id,
-            &skill.name,
-            &skill_path,
-            settings.sync_backup_keep,
-        )
-        .and_then(|backup| {
-            remove_path(&skill_path)?;
-            delete_sync_record(conn, &skill.id, &record.target_id)?;
-            Ok(backup)
-        }) {
+        match remove_sync_copy(conn, settings, skill, &record) {
             Ok(Some(backup)) => {
                 report.success_count += 1;
                 report.log.push(format!(
@@ -5400,8 +5335,16 @@ fn update_item_note(
 ) -> ApiResponse<NoteUpdateResult> {
     let db = state.db.lock().expect("db mutex poisoned");
     let result = (|| -> Result<NoteUpdateResult, AppError> {
-        let (scope, entity_key) = resolve_note_target(&db, &request)?;
-        save_user_note(&db, scope, &entity_key, &request.note)?;
+        let tx = db.unchecked_transaction()?;
+        let (scope, entity_key) = resolve_note_target(&tx, &request)?;
+        if load_user_note(&tx, scope, &entity_key)? != request.expected_note {
+            return Err(AppError::new(
+                "note_conflict",
+                "原备注已变化。请先保留草稿，再刷新应用数据核对。",
+            ));
+        }
+        save_user_note(&tx, scope, &entity_key, &request.note)?;
+        tx.commit()?;
         Ok(NoteUpdateResult {
             target: request.target,
             entity_key,
@@ -5789,9 +5732,19 @@ async fn check_app_update(state: State<'_, AppState>) -> CommandResult<app_updat
 #[tauri::command]
 fn update_settings(
     request: UpdateSettingsRequest,
+    expected: SavedSettings,
     state: State<'_, AppState>,
 ) -> ApiResponse<AppSettings> {
-    let result = update_settings_with_resources(request, &state.db, &state.filesystem_lock);
+    save_settings(request, Some(expected), state)
+}
+
+fn save_settings(
+    request: UpdateSettingsRequest,
+    expected: Option<SavedSettings>,
+    state: State<'_, AppState>,
+) -> ApiResponse<AppSettings> {
+    let result =
+        update_settings_with_resources(request, expected, &state.db, &state.filesystem_lock);
     match result {
         Ok(settings) => ApiResponse::ok(settings),
         Err(error) => api_err(error),
@@ -5800,9 +5753,13 @@ fn update_settings(
 
 fn update_settings_with_resources(
     request: UpdateSettingsRequest,
+    expected: Option<SavedSettings>,
     database: &Mutex<Connection>,
     filesystem_lock: &FilesystemMutationLock,
 ) -> Result<AppSettings, AppError> {
+    if let Some(targets) = &request.default_sync_targets {
+        validate_sync_targets(targets)?;
+    }
     let changes_filesystem_roots = request.backup_root.is_some()
         || request.skill_library_root.is_some()
         || request.skills_root.is_some();
@@ -5816,6 +5773,11 @@ fn update_settings_with_resources(
     } else {
         None
     };
+    let db = database.lock().expect("db mutex poisoned");
+    let transaction = db.unchecked_transaction()?;
+    if let Some(expected) = expected {
+        expected.check(&settings_from_db(&transaction, false)?)?;
+    }
     let mut created_directories = Vec::new();
     let requested_library_root = request
         .skill_library_root
@@ -5851,53 +5813,7 @@ fn update_settings_with_resources(
         }
     }
 
-    let db = database.lock().expect("db mutex poisoned");
-    let transaction = match db.unchecked_transaction() {
-        Ok(transaction) => transaction,
-        Err(error) => {
-            return Err(settings_error_with_directory_cleanup(
-                error.into(),
-                &created_directories,
-            ));
-        }
-    };
-    let result = (|| -> Result<AppSettings, AppError> {
-        if let Some(value) = request.backup_root {
-            set_setting(&transaction, "backup_root", value)?;
-        }
-        let requested_library_root = request.skill_library_root.or(request.skills_root);
-        if let Some(value) = requested_library_root {
-            let mut roots_to_remember = get_setting(&transaction, "skill_library_root")?
-                .or(get_setting(&transaction, "skills_root")?)
-                .into_iter()
-                .map(|root| expand_tilde(&root))
-                .collect::<Vec<_>>();
-            roots_to_remember.push(expand_tilde(&value));
-            remember_skill_library_roots(&transaction, &roots_to_remember)?;
-            set_setting(&transaction, "skill_library_root", value.clone())?;
-            set_setting(&transaction, "skills_root", value)?;
-        }
-        if let Some(value) = request.default_sync_targets {
-            set_setting(
-                &transaction,
-                "default_sync_targets",
-                serialize_sync_targets(&value),
-            )?;
-        }
-        if let Some(value) = request.sync_backup_keep {
-            set_setting(&transaction, "sync_backup_keep", value.clamp(1, 50))?;
-        }
-        if let Some(value) = request.auto_check_interval {
-            set_setting(&transaction, "auto_check_interval", value.clamp(15, 1440))?;
-        }
-        if let Some(value) = request.auto_check_enabled {
-            set_setting(&transaction, "auto_check_enabled", value)?;
-        }
-        if let Some(value) = request.auto_backup_enabled {
-            set_setting(&transaction, "auto_backup_enabled", value)?;
-        }
-        settings_from_db(&transaction, github_auth_configured(&transaction))
-    })();
+    let result = settings_snapshot::write(&transaction, request);
     match result {
         Ok(settings) => match transaction.commit() {
             Ok(()) => Ok(settings),
@@ -5970,6 +5886,42 @@ async fn pick_directory(
     }
 }
 
+fn record_repository_scan<T: Serialize>(
+    db: &Connection,
+    remote: &RemoteInfo,
+    scans: &[SkillScan],
+    action: &str,
+    request: &T,
+) -> Result<(), AppError> {
+    insert_retryable_task(
+        db,
+        TaskWrite {
+            id: &temp_artifacts::unique_operation_id("scan"),
+            kind: "Scan repository",
+            target: &remote.full_name,
+            progress: "1 / 1",
+            status: "success",
+            summary: if scans.is_empty() {
+                "generic repo, 0 Skills"
+            } else {
+                "Skill recognized"
+            },
+            backup_dir: None,
+            log: &[
+                format!("normalize {}", remote.full_name),
+                format!("record remote_head_sha {}", remote.sha),
+                if scans.is_empty() {
+                    "no SKILL.md found; keep as generic repo".into()
+                } else {
+                    format!("found {} SKILL.md file(s)", scans.len())
+                },
+            ],
+        },
+        action,
+        request,
+    )
+}
+
 #[tauri::command]
 async fn add_repository(
     request: AddRepositoryRequest,
@@ -6021,51 +5973,30 @@ async fn add_repository(
 
     let db = state.db.lock().expect("db mutex poisoned");
     let result = (|| -> Result<Vec<UiRepository>, AppError> {
-        let id = save_repository_with_plugins(
-            &db,
+        let tx = db.unchecked_transaction()?;
+        save_repository_with_plugins(
+            &tx,
             &remote,
             &scans,
             &plugins,
             auth.account_id.as_deref(),
             &readme_search_text,
         )?;
-        if let Some(note) = request.note.as_deref() {
-            save_user_note(
-                &db,
-                "repository",
-                &github_repository_note_key(&remote.owner, &remote.repo),
-                note,
+        // Tracking can seed a shared note, never clear or replace one from GitHub.
+        let note = request.note.as_deref().unwrap_or_default();
+        if !note.trim().is_empty() {
+            let key = github_repository_note_key(&remote.owner, &remote.repo);
+            tx.execute(
+                "INSERT INTO user_notes (scope, entity_key, note, updated_at)
+                 VALUES ('repository', ?1, ?2, ?3)
+                 ON CONFLICT(scope, entity_key) DO NOTHING",
+                params![key, note, utc_now()],
             )?;
         }
-        insert_retryable_task(
-            &db,
-            TaskWrite {
-                id: &temp_artifacts::unique_operation_id("scan"),
-                kind: "Scan repository",
-                target: &remote.full_name,
-                progress: "1 / 1",
-                status: "success",
-                summary: if scans.is_empty() {
-                    "generic repo, 0 Skills"
-                } else {
-                    "Skill recognized"
-                },
-                backup_dir: None,
-                log: &[
-                    format!("normalize {}", remote.full_name),
-                    format!("record remote_head_sha {}", remote.sha),
-                    if scans.is_empty() {
-                        "no SKILL.md found; keep as generic repo".into()
-                    } else {
-                        format!("found {} SKILL.md file(s)", scans.len())
-                    },
-                ],
-            },
-            RETRY_ADD_REPOSITORY,
-            &request,
-        )?;
-        let _ = id;
-        load_ui_repositories(&db)
+        record_repository_scan(&tx, &remote, &scans, RETRY_ADD_REPOSITORY, &request)?;
+        let repositories = load_ui_repositories(&tx)?;
+        tx.commit()?;
+        Ok(repositories)
     })();
     Ok(match result {
         Ok(items) => ApiResponse::ok(items),
@@ -7855,7 +7786,17 @@ fn sync_skill(
 }
 
 #[tauri::command]
-fn sync_installed_skills(state: State<'_, AppState>) -> ApiResponse<Vec<UiSkill>> {
+fn sync_installed_skills(
+    expected: SavedSettings,
+    state: State<'_, AppState>,
+) -> ApiResponse<Vec<UiSkill>> {
+    apply_skill_settings(Some(expected), state)
+}
+
+fn apply_skill_settings(
+    expected: Option<SavedSettings>,
+    state: State<'_, AppState>,
+) -> ApiResponse<Vec<UiSkill>> {
     let _filesystem_guard = match state.filesystem_lock.acquire() {
         Ok(guard) => guard,
         Err(error) => return api_err(AppError::from(error)),
@@ -7863,6 +7804,9 @@ fn sync_installed_skills(state: State<'_, AppState>) -> ApiResponse<Vec<UiSkill>
     let db = state.db.lock().expect("db mutex poisoned");
     let result = (|| -> Result<Vec<UiSkill>, AppError> {
         let settings = settings_from_db(&db, github_auth_configured(&db))?;
+        if let Some(expected) = expected {
+            expected.check(&settings)?;
+        }
         let mut stmt =
             db.prepare("SELECT id FROM skills WHERE installed = 1 AND deleted_at IS NULL")?;
         let ids = stmt
@@ -7924,7 +7868,7 @@ fn update_skill_sync_targets(
         } else {
             "inherit"
         };
-        let targets = normalize_sync_targets(&request.targets);
+        validate_sync_targets(&request.targets)?;
         db.execute(
             "UPDATE skills
              SET sync_targets_mode = ?2,
@@ -7934,7 +7878,7 @@ fn update_skill_sync_targets(
             params![
                 request.skill_id,
                 mode,
-                serialize_sync_targets(&targets),
+                serialize_sync_targets(&request.targets),
                 utc_now()
             ],
         )?;
@@ -8020,10 +7964,13 @@ async fn retry_task(
 
     let command_error = match metadata.action.as_str() {
         RETRY_ADD_REPOSITORY => {
-            let retry_request: AddRepositoryRequest = match parse_retry_payload(&metadata.payload) {
-                Ok(request) => request,
-                Err(error) => return Ok(api_err(error)),
-            };
+            let mut retry_request: AddRepositoryRequest =
+                match parse_retry_payload(&metadata.payload) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
+            // Old task payloads can include a note the user has since edited or cleared.
+            retry_request.note = None;
             add_repository(retry_request, state.clone()).await?.error
         }
         RETRY_ADD_REPOSITORY_FROM_GITHUB => {
@@ -8086,7 +8033,7 @@ async fn retry_task(
             };
             sync_skill(retry_request, state.clone()).error
         }
-        RETRY_SYNC_INSTALLED_SKILLS => sync_installed_skills(state.clone()).error,
+        RETRY_SYNC_INSTALLED_SKILLS => apply_skill_settings(None, state.clone()).error,
         RETRY_UPDATE_SKILL => {
             let retry_request: SkillActionRequest = match parse_retry_payload(&metadata.payload) {
                 Ok(request) => request,
@@ -8129,13 +8076,7 @@ async fn retry_task(
 #[tauri::command]
 fn cancel_task(request: TaskRequest, state: State<'_, AppState>) -> ApiResponse<Vec<UiTask>> {
     let db = state.db.lock().expect("db mutex poisoned");
-    let result = (|| -> Result<Vec<UiTask>, AppError> {
-        db.execute(
-            "UPDATE backup_jobs SET status = 'interrupted', summary = 'cancelled by user' WHERE id = ?1",
-            params![request.task_id],
-        )?;
-        load_ui_tasks(&db)
-    })();
+    let result = task_diagnostics::cancel_waiting_task(&db, &request.task_id);
     match result {
         Ok(items) => ApiResponse::ok(items),
         Err(error) => api_err(error),
@@ -9594,49 +9535,31 @@ async fn add_repository_from_github(
     let readme_search_text = readme_search_from_zip(&zip);
     let db = state.db.lock().expect("db mutex poisoned");
     let result = (|| -> Result<Vec<UiRepository>, AppError> {
-        let id = save_repository_with_plugins(
-            &db,
+        let tx = db.unchecked_transaction()?;
+        save_repository_with_plugins(
+            &tx,
             &remote,
             &scans,
             &plugins,
             Some(&request.account_id),
             &readme_search_text,
         )?;
-        insert_retryable_task(
-            &db,
-            TaskWrite {
-                id: &temp_artifacts::unique_operation_id("scan"),
-                kind: "Scan repository",
-                target: &remote.full_name,
-                progress: "1 / 1",
-                status: "success",
-                summary: if scans.is_empty() {
-                    "generic repo, 0 Skills"
-                } else {
-                    "Skill recognized"
-                },
-                backup_dir: None,
-                log: &[
-                    format!("normalize {}", remote.full_name),
-                    format!("record remote_head_sha {}", remote.sha),
-                    if scans.is_empty() {
-                        "no SKILL.md found; keep as generic repo".into()
-                    } else {
-                        format!("found {} SKILL.md file(s)", scans.len())
-                    },
-                ],
-            },
+        record_repository_scan(
+            &tx,
+            &remote,
+            &scans,
             RETRY_ADD_REPOSITORY_FROM_GITHUB,
             &request,
         )?;
-        db.execute(
+        tx.execute(
             "UPDATE github_repo_catalog
              SET last_refreshed = ?4
              WHERE account_id = ?1 AND lower(owner) = lower(?2) AND lower(repo) = lower(?3)",
             params![request.account_id, remote.owner, remote.repo, utc_now()],
         )?;
-        let _ = id;
-        load_ui_repositories(&db)
+        let repositories = load_ui_repositories(&tx)?;
+        tx.commit()?;
+        Ok(repositories)
     })();
     Ok(match result {
         Ok(repos) => ApiResponse::ok(repos),
@@ -10193,16 +10116,17 @@ fn open_url(request: OpenUrlRequest, _app: tauri::AppHandle) -> ApiResponse<Stri
     }
 }
 
-pub fn run() {
+pub fn run(start: agent::Start) {
     let application = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|err| tauri::Error::Anyhow(anyhow::anyhow!(err)))?;
-            let state = AppState::new(data_dir)
+            let mut state = AppState::new(data_dir)
                 .map_err(|err| tauri::Error::Anyhow(anyhow::anyhow!(err.message)))?;
+            state.agent.start = Some(start);
             credential_commands::register_focus(app, &state.credentials);
             app.manage(state);
             #[cfg(debug_assertions)]
@@ -10224,6 +10148,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent::agent_session,
+            agent_notes::apply_note_changes,
+            deepseek::deepseek_settings,
+            deepseek::deepseek_notes,
             credential_commands::credential_request,
             list_repositories,
             add_repository,

@@ -173,6 +173,7 @@ test("the checked-in runtime input surface matches every live query and environm
     "frontend:src/App.tsx:query:selectedSkill#1",
     "frontend:src/App.tsx:query:tab#1",
     "frontend:src/App.tsx:query:theme#1",
+    "rust:src-tauri/src/agent.rs:std::env::current_exe:<current-executable>#1",
     "rust:src-tauri/src/credential_commands.rs:std::env::current_exe:<current-executable>#1",
     "rust:src-tauri/src/credential_ipc.rs:std::env::current_exe:<current-executable>#1",
     "rust:src-tauri/src/credential_mcp.rs:env!:CARGO_PKG_VERSION#1",

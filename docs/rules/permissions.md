@@ -19,12 +19,21 @@ ADR 0013 追加原生文件对话框的单次意图、独立加密备份/恢复�
 检查。WebView 不提交导出/恢复路径；只接受已登记的字段、选择 ID 及动作。检查进程只使用
 固定系统程序与参数模板，清空继承环境，口令走 stdin、输出有界并超时回收，不引入网络。
 
+ADR 0017 为工作区保留独立的本机 STDIO 入口与固定 Unix socket。GUI 每次启动默认关闭，
+只接受同用户同程序的本机请求。所有动作按显式 schema 映射，不能提交任意路径、变更授权、
+调用任意命令或借用凭据通道。批量清空或发布、修改远端状态和模型出站等须经桌面确认。
+
+ADR 0018 只增加独立的 DeepSeek HTTPS POST 和密钥条目。仅主动连接测试与备注生成能请求
+`api.deepseek.com/chat/completions`，固定连接 10 秒、全程 120 秒、响应 4 MiB。
+禁止代理、重定向、自动重试和自定义端点。Keychain 仅允许固定服务
+`Skill Repo Tracker DeepSeek` 下的 `api-key`。不得通过通用服务名构造器访问。
+
 | 类型 | 当前允许范围 | 变更要求 |
 |---|---|---|
 | Tauri commands | `src-tauri/src/lib.rs` 注册清单 | 输入校验、负向测试、PR 声明 |
-| 网络 host | `api.github.com`、`github.com`、ZIP 重定向 `codeload.github.com` | 仅经唯一 hardened `ReqwestGithubHttpAdapter`；只允许 HTTPS，固定连接 10 秒；普通 API 完整请求 30 秒、源码 ZIP 完整请求 120 秒；禁止跳过证书校验、代理或 DNS override；第二个 raw client/send site 直接失败；禁止 `std`/Tokio socket、其他 HTTP transport 与 `curl` 等网络 CLI 绕过；重定向 host/次数 fail-closed；用户价值、最小 host、CSP 更新 |
+| GitHub 网络 host | `api.github.com`、`github.com`、ZIP 重定向 `codeload.github.com` | 仅经唯一 hardened `ReqwestGithubHttpAdapter`；只允许 HTTPS，固定连接 10 秒；普通 API 完整请求 30 秒、源码 ZIP 完整请求 120 秒；禁止跳过证书校验、代理或 DNS override；未登记的 raw client/send site 直接失败；禁止 `std`/Tokio socket、其他 HTTP transport 与 `curl` 等网络 CLI 绕过；重定向 host/次数 fail-closed；用户价值、最小 host、CSP 更新 |
 | 文件目录 | 数据库目录、备份根、Skill 主库、用户显式选择的导入/工具目标 | 特权操作用稳定 ID；显式 path 后端重验类型、范围并 canonicalize；生产 Rust 的 `std::fs`、`File`、`OpenOptions`、`DirBuilder::create`、`rusqlite::Connection::{open,open_with_flags}`、`libc` 文件原语和 `Command` path intent 必须逐调用点登记，新增点同时说明目录归属、失败回滚与用户价值；`DirBuilder` 只接受静态绑定的 `new → recursive(true) → create(path)`，`open_in_memory` 不访问目录、不占 path surface |
-| Keychain | service 固定为 `Skill Repo Tracker`；account 仅 `github-token` 与 `github-account-token:github:<slug>` | 不落盘；只能经 `SystemKeychain` 的单一构造 seam，service、account 派生和字符集由 surface budget 精确校验 |
+| GitHub Keychain | service 固定为 `Skill Repo Tracker`；account 仅 `github-token` 与 `github-account-token:github:<slug>` | 不落盘；只能经 `SystemKeychain` 的单一构造 seam，service、account 派生和字符集由 surface budget 精确校验 |
 | macOS entitlement | `src-tauri/entitlements.plist` 的现有最小集合，按完整 canonical key/value 登记 | boolean、array、nested dict 任一值变化都视为权限面变化；新 ADR、人工安全审查 |
 | Tauri capability/plugin | 有实际消费者的最小集合；主窗口只授予关闭保护实际需要的 `core:event:allow-listen`、`core:event:allow-unlisten` 与 `core:window:allow-destroy`。锁定的 `@tauri-apps/api` 在 `onCloseRequested` 未阻止时通过 `destroy()` 完成关闭，因此三项缺一即拒绝构建；`allow-destroy` 是窗口内部 IPC capability，不是新增 macOS entitlement 或系统权限。目录选择仅由 Rust dialog plugin 执行，不向 WebView 授予 dialog API；capability 只允许独立 tracked JSON，且只接受预算内的顶层字段；`app.security` 只接受预算内字段；asset protocol 默认关闭且 scope 为空；Tauri CSP 注入保持开启；唯一 Builder 链固定为 plugin → setup → invoke_handler → run → expect | 禁止 `core:default`、`dialog:default`、`tauri.conf.json` inline capability 和自动加载的 `src-tauri/permissions/**` 自定义 ACL；禁止 capability 的 `remote`、`local`、`webviews`、`platforms` 或未知字段；禁止未建模的 `devCsp`、`freezePrototype`、isolation `pattern`、response `headers`，以及自定义 URI scheme、初始化脚本、动态/第二 invoke handler、event IPC、boxed plugin、navigation hook 或额外 managed state；无消费者即删除，不保留“以后也许用” |
 | Tauri build/bundle | 固定本地 Vite dev URL、仓库 `dist` 构建输出和 npm build/dev 入口；`app` 与唯一主窗口全部 key/value 采用 exact contract，窗口只加载 bundled frontend；macOS 固定 hardened runtime、tracked `entitlements.plist`、12.0 deployment floor，以及仓库内 icon 和 app/DMG targets | bundle、`bundle.macOS`、`app` 与 `app.windows` 采用 exact allowed-key/value 合同；禁止 `beforeBundleCommand`、`externalBin`、`resources`、`files`、`frameworks`、alternate `infoPlist`/entitlements、exception domain、签名/provider override、window remote URL、devtools/proxy/browser args/incognito/data directory 与 `withGlobalTauri`；确需新增必须先做 threat model、ADR 和负向 mutation 测试 |
@@ -71,5 +80,5 @@ service/account、frontend query 与 Rust environment input、Tauri
 Builder/plugin/setup/event hook、文件系统 primitive 与外部 `Command` 调用点的实际清单由
 `docs/engineering/surface-budget.json` 机器校验；新增实体必须登记用户价值，退出时先标记
 retiring 和原因，再在后续 PR 删除记录。系统浏览器打开的用户 URL 不算应用自身网络 host，
-但仍必须经过 URL scheme/intent 校验；当前唯一直接外部进程调用是结构固定的 macOS
+但仍必须经过 URL scheme/intent 校验；除前述凭据宿主及原件检查外，只允许结构固定的 macOS
 `open -a <validated browser> <validated URL>`。

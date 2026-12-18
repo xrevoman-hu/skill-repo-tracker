@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { CredentialRequest, CredentialResults } from "./credentialTypes";
+import type { DeepSeekRequest, DeepSeekPreferences, NoteIdentity, NoteChange, NoteResult, NoteMode } from "./deepseek";
+import type { WorkspaceAgentRequest, WorkspaceAgentResult } from "./workspaceAgent";
 
 type ApiError = {
   code: string;
@@ -15,6 +17,7 @@ type ApiResponse<T> = {
 };
 
 const ENGLISH_API_ERRORS: Record<string, string> = {
+  settings_conflict: "Saved settings have changed. Reload app data and review the latest settings before retrying.",
   filesystem_error: "A filesystem operation failed.",
   sqlite_error: "A SQLite database operation failed.",
   temp_artifact_error: "A temporary file operation failed.",
@@ -624,16 +627,12 @@ export type SystemBrowser = {
   name: string;
 };
 
-export type UpdateSettingsRequest = Pick<
+export type SavedSettings = Pick<
   AppSettings,
-  | "backupRoot"
-  | "skillLibraryRoot"
-  | "defaultSyncTargets"
-  | "syncBackupKeep"
-  | "autoCheckInterval"
-  | "autoCheckEnabled"
-  | "autoBackupEnabled"
-> & { skillsRoot?: string };
+  "backupRoot" | "skillLibraryRoot" | "defaultSyncTargets" | "syncBackupKeep"
+  | "autoCheckInterval" | "autoCheckEnabled" | "autoBackupEnabled"
+>;
+export type UpdateSettingsRequest = SavedSettings & { skillsRoot?: string };
 
 export const isDesktopRuntime = () => typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 
@@ -651,6 +650,11 @@ async function command<T>(name: string, args: Record<string, unknown> = {}): Pro
 }
 
 export const api = {
+  deepSeekSettings: (request: DeepSeekRequest) => command<DeepSeekPreferences>("deepseek_settings", { request }),
+  deepSeekNotes: (items: NoteIdentity[], mode: NoteMode) => command<{ notes: string[] }>("deepseek_notes", { request: { items, mode } }),
+  applyNoteChanges: (changes: NoteChange[], mode: NoteMode) => command<NoteResult>("apply_note_changes", { request: { changes, mode } }),
+  workspaceSession: (request: WorkspaceAgentRequest) =>
+    command<WorkspaceAgentResult>("agent_session", request),
   onCredentialBlur: (handler: () => void) =>
     listen("tauri://blur", handler, { target: { kind: "Window", label: "main" } }),
   credentialRequest: <R extends CredentialRequest>(request: R) =>
@@ -659,7 +663,7 @@ export const api = {
   listSkills: () => command<UiSkill[]>("list_skills"),
   listPlugins: () => command<UiPlugin[]>("list_plugins"),
   updateItemNote: (request: {
-    target: string;
+    target: string; expectedNote: string;
     id?: string;
     accountId?: string;
     fullName?: string;
@@ -678,8 +682,8 @@ export const api = {
   pickDirectory: (defaultPath?: string) => command<string | null>("pick_directory", { defaultPath }),
   validateDirectory: (kind: string, path: string) =>
     command<DirectoryValidation>("validate_directory", { request: { kind, path } }),
-  updateSettings: (request: UpdateSettingsRequest) =>
-    command<AppSettings>("update_settings", { request }),
+  updateSettings: (request: UpdateSettingsRequest, expected: SavedSettings) =>
+    command<AppSettings>("update_settings", { request, expected }),
   addRepository: (request: { url: string; refName: string; note?: string }) =>
     command<UiRepository[]>("add_repository", { request }),
   addLocalRepository: (path: string) =>
@@ -708,7 +712,7 @@ export const api = {
     command<UiSkill[]>("delete_skill", { request: { skillId, mode: "backup_then_remove" } }),
   restoreSkill: (skillId: string) =>
     command<UiSkill[]>("restore_skill", { request: { skillId } }),
-  syncInstalledSkills: () => command<UiSkill[]>("sync_installed_skills"),
+  syncInstalledSkills: (expected: SavedSettings) => command<UiSkill[]>("sync_installed_skills", { expected }),
   updateSkillSyncTargets: (skillId: string, mode: string, targets: string[]) =>
     command<UiSkill[]>("update_skill_sync_targets", { request: { skillId, mode, targets } }),
   retryTask: (taskId: string) => command<UiTask[]>("retry_task", { request: { taskId } }),
@@ -743,9 +747,7 @@ export const api = {
   updatePrompt: (request: UpdatePromptRequest) =>
     command<PromptDetail>("update_prompt", { request }),
   deletePrompt: (id: string, expectedRevision: number) =>
-    command<void>("delete_prompt", {
-      request: { id, expectedRevision },
-    }),
+    command<void>("delete_prompt", { request: { id, expectedRevision } }),
   setPromptPinned: (id: string, pinned: boolean, expectedRevision: number) =>
     command<PromptSummary>("set_prompt_pinned", {
       request: { id, pinned, expectedRevision },
@@ -760,9 +762,7 @@ export const api = {
   mergePromptTags: (sourceTagId: string, targetTagId: string) =>
     command<PromptTag>("merge_prompt_tags", { request: { sourceTagId, targetTagId } }),
   deletePromptTag: (tagId: string) =>
-    command<void>("delete_prompt_tag", {
-      request: { tagId },
-    }),
+    command<void>("delete_prompt_tag", { request: { tagId } }),
   exportPromptMarkdown: (id: string) =>
     command<PromptExportSummary>("export_prompt_markdown", { request: { id } }),
   exportPromptsZip: (selection: PromptSelection) =>

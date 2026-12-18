@@ -5,22 +5,22 @@
   "hotSpots": {
     "src/App.tsx": {
       "status": "active",
-      "maxLines": 5981,
-      "maxBytes": 228449,
+      "maxLines": 5854,
+      "maxBytes": 225770,
       "targetLines": 700,
       "adr": "docs/adr/0007-staged-modularization.md"
     },
     "src/PromptsView.tsx": {
       "status": "active",
-      "maxLines": 2646,
-      "maxBytes": 110822,
+      "maxLines": 2635,
+      "maxBytes": 110574,
       "targetLines": 800,
       "adr": "docs/adr/0007-staged-modularization.md"
     },
     "src/styles.css": {
       "status": "active",
-      "maxLines": 2763,
-      "maxBytes": 49556,
+      "maxLines": 2761,
+      "maxBytes": 49513,
       "targetLines": 800,
       "adr": "docs/adr/0008-executable-governance-assets.md"
     },
@@ -33,8 +33,8 @@
     },
     "src-tauri/src/lib.rs": {
       "status": "active",
-      "maxLines": 10306,
-      "maxBytes": 349640,
+      "maxLines": 10234,
+      "maxBytes": 347319,
       "targetLines": 500,
       "adr": "docs/adr/0007-staged-modularization.md"
     },

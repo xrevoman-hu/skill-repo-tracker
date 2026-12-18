@@ -38,6 +38,9 @@ describe("App prompt library integration", () => {
 
     await user.click(screen.getByRole("button", { name: "设置" }));
 
+    const migration = screen.getByText("数据迁移");
+    expect(migration.closest("details")).not.toHaveAttribute("open");
+    await user.click(migration);
     const includePrompts = screen.getByRole("checkbox", {
       name: "同时导出提示词库（v2 .srtmigration）",
     });
@@ -86,6 +89,7 @@ describe("App prompt library integration", () => {
     render(<App />);
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByText("Data Migration"));
     await user.click(screen.getByRole("button", { name: "Export Data" }));
     expect((await screen.findAllByText("Migration cancelled.")).length).toBeGreaterThan(0);
     expect(screen.queryByText(/导出已取消/)).not.toBeInTheDocument();

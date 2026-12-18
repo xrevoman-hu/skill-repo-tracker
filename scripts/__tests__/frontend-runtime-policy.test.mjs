@@ -380,7 +380,7 @@ test("Settings component names never exempt JSX spread or intrinsic forwarding",
 
 test("Settings spread binds the exact reviewed implementations and typed contracts", () => {
   const source = readFileSync(new URL("../../src/App.tsx", import.meta.url), "utf8");
-  const sources = new Map(["GitHubWorkbench", "PluginsView", "PromptsView", "TasksView", "RepositorySelectAll", "RepositoryBackupControls", "UiPrimitives", "AppSidebar", "CredentialsView", "CredentialSettings"].map(name =>
+  const sources = new Map(["GitHubWorkbench", "PluginsView", "PromptsView", "TasksView", "RepositorySelectAll", "RepositoryBackupControls", "UiPrimitives", "AppSidebar", "CredentialsView", "CredentialSettings", "WorkspaceAgentSettings", "PreferenceSections", "DeepSeekSettings", "DeepSeekNotes"].map(name =>
     [`src/${name}.tsx`, readFileSync(new URL(`../../src/${name}.tsx`, import.meta.url), "utf8")]));
   assert.deepEqual(findForbiddenFrontendRuntimeUsage("src/App.tsx", source, sources), []);
   for (const mutated of [
@@ -388,6 +388,7 @@ test("Settings spread binds the exact reviewed implementations and typed contrac
     source + '\nfunction Shadow() { function SettingsView(props) { return null; } return <SettingsView {...props} />; }',
     source.replace('function SettingsView(props: PreferencesProps)', 'function SettingsView(props: OtherProps)'),
     source.replace('type PreferencesProps = {', 'type PreferencesProps = { src?: string;'),
+    source.replace('access={workspace}', '{...workspace}'),
     source.replace('function SettingsView(props: PreferencesProps) {', 'function SettingsView(props: PreferencesProps) { return <input {...props} />;'),
     source.replace('function SettingsView(props: PreferencesProps) {', 'function SettingsView(props: PreferencesProps) { return <Input {...props} />;'),
   ]) assertBlocked(mutated, /resource loading/, "src/App.tsx");

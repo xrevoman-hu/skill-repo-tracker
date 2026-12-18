@@ -8,6 +8,36 @@
   "categories": {
     "settingsFields": [
       {
+        "id": "DeepSeekConfig.notePrompt",
+        "status": "active",
+        "purpose": "Store the user's note-writing instructions with model preferences and send only on explicit draft requests (ADR 0018)."
+      },
+      {
+        "id": "DeepSeekConfig.model",
+        "status": "active",
+        "purpose": "Persist the selected non-secret DeepSeek note generation option in one JSON document (ADR 0018)."
+      },
+      {
+        "id": "DeepSeekConfig.thinking",
+        "status": "active",
+        "purpose": "Persist the selected non-secret DeepSeek note generation option in one JSON document (ADR 0018)."
+      },
+      {
+        "id": "DeepSeekConfig.reasoningEffort",
+        "status": "active",
+        "purpose": "Persist the selected non-secret DeepSeek note generation option in one JSON document (ADR 0018)."
+      },
+      {
+        "id": "DeepSeekConfig.maxInputTokens",
+        "status": "active",
+        "purpose": "Persist the selected non-secret DeepSeek note generation option in one JSON document (ADR 0018)."
+      },
+      {
+        "id": "DeepSeekConfig.maxOutputTokens",
+        "status": "active",
+        "purpose": "Persist the selected non-secret DeepSeek note generation option in one JSON document (ADR 0018)."
+      },
+      {
         "id": "AppSettings.autoBackupEnabled",
         "status": "active",
         "purpose": "Shipped settings response field."
@@ -109,6 +139,26 @@
       }
     ],
     "tauriCommands": [
+      {
+        "id": "agent::agent_session",
+        "status": "active",
+        "purpose": "Opt in to the local workspace for this run and copy client setup instructions (ADR 0017)."
+      },
+      {
+        "id": "agent_notes::apply_note_changes",
+        "status": "active",
+        "purpose": "Apply reviewed drafts transactionally against the expected original notes (ADR 0017)."
+      },
+      {
+        "id": "deepseek::deepseek_settings",
+        "status": "active",
+        "purpose": "Manage nonsecret model settings and separate native API key, explicitly test a synthetic prompt (ADR 0018)."
+      },
+      {
+        "id": "deepseek::deepseek_notes",
+        "status": "active",
+        "purpose": "Request drafts for the selected local objects without committing changes (ADR 0018)."
+      },
       {
         "id": "add_local_repository",
         "status": "active",
@@ -775,6 +825,11 @@
     ],
     "externalHosts": [
       {
+        "id": "https://api.deepseek.com",
+        "status": "active",
+        "purpose": "Only explicit DeepSeek note generation and synthetic tests via fixed backend HTTPS POST (ADR 0018)."
+      },
+      {
         "id": "https://api.github.com",
         "status": "active",
         "purpose": "GitHub API requests through the bounded backend adapter."
@@ -956,6 +1011,11 @@
       }
     ],
     "rustTaskSites": [
+      {
+        "id": "src-tauri/src/agent_bridge.rs:std::thread::spawn:start#1",
+        "status": "active",
+        "purpose": "One serial workspace listener only during an opt-in desktop session, terminated on revocation or process exit (ADR 0017)."
+      },
       {
         "id": "src-tauri/src/lib.rs:tauri::async_runtime::spawn_blocking:export_migration_package#1",
         "status": "active",
@@ -3102,6 +3162,11 @@
     ],
     "keychainEntries": [
       {
+        "id": "service=Skill Repo Tracker DeepSeek;account=api-key",
+        "status": "active",
+        "purpose": "Isolated API key for optional DeepSeek note generation, never part of settings JSON (ADR 0018)."
+      },
+      {
         "id": "service=Skill Repo Tracker;account=github-account-token:github:<slug>",
         "status": "active",
         "purpose": "Store per-account GitHub tokens only in the reviewed macOS Keychain service and github-account-token:github:<slug> namespace."
@@ -3123,6 +3188,11 @@
       }
     ],
     "runtimeInputs": [
+      {
+        "id": "rust:src-tauri/src/agent.rs:std::env::current_exe:<current-executable>#1",
+        "status": "active",
+        "purpose": "Construct a copyable local STDIO guide for the exact running application (ADR 0017)."
+      },
       {
         "id": "frontend:src/App.tsx:query:demo#1",
         "status": "active",

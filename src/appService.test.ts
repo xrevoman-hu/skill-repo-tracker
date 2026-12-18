@@ -28,6 +28,15 @@ const repository: UiRepository = {
 };
 
 describe("AppService adapters", () => {
+  it("routes workspace sessions only through the supplied desktop endpoint", async () => {
+    const workspaceSession = vi.fn().mockResolvedValue({ enabled: false });
+    const service = new TauriAppService({ ...makeTauriTransport(), workspaceSession });
+    await expect(service.workspaceSession?.({ action: "status" })).resolves.toEqual({ enabled: false });
+    expect(workspaceSession).toHaveBeenCalledWith({ action: "status" });
+    expect(new TauriAppService(makeTauriTransport()).workspaceSession).toBeUndefined();
+    expect(new DemoAppService()).not.toHaveProperty("workspaceSession");
+  });
+
   it("isolates nested demo snapshots without structuredClone", async () => {
     const service = new DemoAppService();
     const first = await service.bootstrap();
@@ -466,7 +475,11 @@ describe("AppService adapters", () => {
     const service = new TauriAppService(transport);
     const settings = { ...defaultSettings, backupRoot: "/verified-backups" };
 
-    await expect(service.updateSettings(settings)).resolves.toEqual(settings);
+    const expected = {
+      backupRoot: "/backups", skillLibraryRoot: "/skills", defaultSyncTargets: [],
+      syncBackupKeep: 5, autoCheckInterval: 60, autoCheckEnabled: false, autoBackupEnabled: false,
+    };
+    await expect(service.updateSettings(settings, expected)).resolves.toEqual(settings);
     expect(transport.updateSettings).toHaveBeenCalledWith({
       backupRoot: "/verified-backups",
       skillLibraryRoot: "/skills",
@@ -476,7 +489,8 @@ describe("AppService adapters", () => {
       autoCheckInterval: 60,
       autoCheckEnabled: false,
       autoBackupEnabled: false,
-    });
+    }, expected);
+    await expect(service.readSettings()).resolves.toEqual(defaultSettings);
     await expect(service.chooseLocalRepository()).resolves.toBe("/repositories/local-skill");
     expect(transport.pickDirectory).toHaveBeenCalledOnce();
 

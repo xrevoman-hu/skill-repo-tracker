@@ -7,6 +7,14 @@
 - 旧摘要兼容只允许绑定到同一已固定远端 SHA，且必须由本次下载内容独立复算命中 legacy digest；相关 handled/conflict 状态还须精确匹配原 SHA 与旧摘要，迁移后只写 canonical digest，其他不匹配继续 fail closed。
 - 检查后到执行前目标可能变化（TOCTOU）；执行时必须重新验证 canonical path 和所有权。
 - 取消同步目标不等于立即删除；批量应用时先备份并记录结果。
+- 初始默认目标仍为 Claude Code 和 Codex。Antigravity App 与 IDE 共用可选目标 `antigravity`，
+  一次只发布一份至 `~/.gemini/config/skills`，CLI 也可读取。路径与
+  [官方技能目录说明](https://antigravity.google/docs/skills/?tab=ide) 一致。
+  目标根及其在家目录下的父目录不能为符号链接，已有同名目录须有当前 Skill 的相符登记。
+- 旧 `gemini` 不可选。读取历史设置、迁移包与发布记录时仅使用活动目标，旧 ID 不授权
+  新目标。历史自动目标检测沿用 v1.1.1 时的目录集合。同步、取消同步和删除 Skill 均不清理
+  旧 Gemini 副本。写设置或重试包含失效目标的请求时拒绝整次选择，避免误清空有效目标。
+- 移除任一已登记副本前，目标 ID、工具目录和 Skill 直接子路径必须与后端解析结果一致。
 - 仓库的 `backupEnabled` 是独立的整仓源码备份偏好，默认开启；关闭后仍追踪和检测更新，
   保留历史快照、行选择及 Skill 管理能力，不影响 Skill 同步所需的安全备份。
 - 手动、批量、前台定时和任务重试共用后端备份资格检查；关闭的仓库即使传入 ID 也不能

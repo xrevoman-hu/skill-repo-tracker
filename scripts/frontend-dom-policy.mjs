@@ -5,11 +5,11 @@ import { createHash } from "node:crypto";
 // requires renewed review: these implementations destructure props and never spread
 // them onto intrinsic elements. Names alone, including shadow bindings, confer no trust.
 const REVIEWED_PREFERENCES_DECLARATIONS = new Map([
-  ["PreferencesProps", "42f31ba6b1b6ae0433491dac94f16c5e099ea9bf95c569822c0ab3ef5cd07be9"],
+  ["PreferencesProps", "148b28725f31eb8a7093938f48593c1c7f4085debf5c23e769277ea4e97bd5f3"],
   ["PreferencesModalProps", "073057164927ffe77088511b66e4aa6767cf16021a780876ec915d43a5b3240f"],
   ["SettingsView", "97b67a2a2c5b2d704a753eef2267c963148cd3c6c39f2c5428688f355169901a"],
   ["PreferencesModal", "a09d28c5b833c146ab03d308d87f7be692ceb4ee379ac262e2879322b3829487"],
-  ["PreferencesPanel", "3782cc3365036840e455149121b274f311b40eeabb64dfef5606292148e1aa73"],
+  ["PreferencesPanel", "80db5ccf6ab6f40d3e183fd964d5c258ed2d664a2f9c3a791ae92780b9528f56"],
 ]);
 
 export function reviewedPreferencesSpreadChecker(path, sourceFile, resolveDeclaration) {

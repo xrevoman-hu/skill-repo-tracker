@@ -9,7 +9,6 @@ import type {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isDesktopRuntime, localizedApiErrorMessage } from "./api";
 import type {
-  AppSettings,
   AppMetadata,
   AppUpdateCheck,
   DirectoryValidation,
@@ -30,6 +29,7 @@ import type {
   UiTask,
 } from "./api";
 import { DemoAppService, TauriAppService } from "./appService";
+import { useSavedSettings } from "./useSavedSettings";
 import type { AppService } from "./appService";
 import { Button, EmptyState, Modal, Tag, statusLabel } from "./UiPrimitives";
 export { Button } from "./UiPrimitives";
@@ -41,6 +41,11 @@ import { PromptsView } from "./PromptsView";
 import { AppSidebar, navItems } from "./AppSidebar";
 import { CredentialsView } from "./CredentialsView";
 import { CredentialSettings } from "./CredentialSettings";
+import { WorkspaceAgentSettings } from "./WorkspaceAgentSettings";
+import { DeepSeekNotes, DeepSeekTrigger } from "./DeepSeekNotes";
+import type { NoteCandidate } from "./DeepSeekNotes";
+import { DeepSeekSettings } from "./DeepSeekSettings";
+import { AppearanceSettings, MigrationSettings, ScheduleSettings, SettingsSection, SettingRow } from "./PreferenceSections";
 import { RepositoryBackupModal, RepositorySelectionActions } from "./RepositoryBackupControls";
 import { isRepositoryBackupEligible, needsRepositoryBackup, repositoryBackupTargets } from "./repositoryBackup";
 import { RepositorySelectAll } from "./RepositorySelectAll";
@@ -84,6 +89,8 @@ type RepositoryModal = {
 };
 
 type RepositoriesViewProps = {
+  draftNotes?: () => void;
+  draftBlocked?: boolean;
   repos: UiRepository[];
   selectedRepo?: UiRepository | null;
   selectedRows: string[];
@@ -125,6 +132,7 @@ type SkillModal = {
 };
 
 type AppModal =
+  | { type: "ai-notes"; candidates: NoteCandidate[]; mode: "single" | "batch" }
   | RepositoryModal
   | SkillModal
   | { type: "add" }
@@ -143,6 +151,8 @@ type NewRepositoryDraft = {
 };
 
 type PreferencesProps = {
+  deepSeek: ComponentProps<typeof DeepSeekSettings>["service"];
+  workspace: ComponentProps<typeof WorkspaceAgentSettings>["access"];
   vault: ComponentProps<typeof CredentialSettings>;
   language: Language;
   setLanguage: Dispatch<SetStateAction<Language>>;
@@ -196,6 +206,8 @@ type NoteTarget = "repository" | "githubRepository" | "skill" | "plugin";
 type NoteItem = UiRepository | GitHubRepository | UiSkill | UiPlugin;
 
 type SkillsViewProps = {
+  draftNotes?: () => void;
+  draftBlocked?: boolean;
   skills: UiSkill[];
   skillFilter: string;
   setSkillFilter: (filter: string) => void;
@@ -222,6 +234,8 @@ type SkillsViewProps = {
 };
 
 type SkillInspectorProps = {
+  singleAction?: ReactNode;
+  onNoteDirty: (dirty: boolean) => void;
   skill: UiSkill;
   detail: SkillDetail | null;
   loading: boolean;
@@ -489,7 +503,7 @@ const COPY = {
     taskDetails: "任务详情",
     taskOperations: "任务操作",
     settingsTitle: "设置",
-    settingsSubtitle: "配置主题、语言、目录、同步与自动任务。",
+    settingsSubtitle: "目录、同步与定时任务需保存。AI、工作区和凭据授权分别管理。",
     settingsHelp: "这些设置都保存在本地。",
     appearanceLanguage: "外观与语言",
     theme: "主题",
@@ -505,8 +519,8 @@ const COPY = {
     skillsRoot: "Skill 主库目录",
     skillLibraryRoot: "Skill 主库目录",
     defaultSyncTargets: "默认同步到",
-    defaultSyncTargetsHelp: "默认只发布到 Claude Code 和 Codex。取消勾选并保存后，不会立刻删除文件；后续安装、更新和恢复会按新目标发布。",
-    defaultSyncTargetsApplyHelp: "要把新的默认目标应用到已安装 Skills，请点击“应用同步设置到已安装 Skills”。主库不会被改动；被取消的已发布副本会先备份，再从对应工具目录移除，并写入任务日志。",
+    defaultSyncTargetsHelp: "初始目标为 Claude Code 和 Codex。Antigravity App 与 IDE 共用一份副本，CLI 也可读取。",
+    defaultSyncTargetsApplyHelp: "先保存设置，后续安装、更新和恢复将使用新目标。保存不会删除文件。对已安装 Skills 应用设置时，会先备份再移除取消勾选的副本，记录任务并保留主库。",
     syncBackupKeep: "同步备份保留",
     syncInstalledSkills: "应用同步设置到已安装 Skills",
     syncingSkills: "同步中",
@@ -536,7 +550,6 @@ const COPY = {
     githubRateLimitResetAt: "上次限流重置时间",
     directoryReady: "目录可用",
     directoryInvalid: "目录不可用",
-    taskBehavior: "任务行为",
     autoCheckInterval: "自动检测间隔",
     githubAuthentication: "GitHub 认证",
     p1Disabled: "P1 未启用",
@@ -614,7 +627,7 @@ const COPY = {
     migrationCancelled: "迁移操作已取消。",
     migrationFailed: "迁移操作失败。",
     detectionPreview: "检测预览",
-    detectionPreviewText: "公开仓库，main ref；只有检测到 SKILL.md 时才会识别为技能仓库。",
+    detectionPreviewText: "检测到 SKILL.md 后归为技能仓库。已有 GitHub 备注会保留，可在详情中修改。",
     firstRepositoryTitle: "添加第一个仓库开始追踪",
     firstRepositoryText: "先添加 GitHub 仓库。普通仓库也可以备份，检测到 SKILL.md 后才会出现在技能页。",
     noFilteredRepositoriesTitle: "没有匹配的仓库",
@@ -946,7 +959,7 @@ const COPY = {
     taskDetails: "Task details",
     taskOperations: "Task actions",
     settingsTitle: "Settings",
-    settingsSubtitle: "Configure theme, language, folders, sync, and automatic tasks.",
+    settingsSubtitle: "Save folder, sync and schedule changes here. AI, workspace and vault access are managed separately.",
     settingsHelp: "These settings are stored locally.",
     appearanceLanguage: "Appearance and language",
     theme: "Theme",
@@ -962,8 +975,8 @@ const COPY = {
     skillsRoot: "Skill library root",
     skillLibraryRoot: "Skill library root",
     defaultSyncTargets: "Default sync targets",
-    defaultSyncTargetsHelp: "By default, Skills publish only to Claude Code and Codex. Unchecking a target and saving does not immediately remove files; future installs, updates, and restores use the new targets.",
-    defaultSyncTargetsApplyHelp: "To apply the new defaults to installed Skills, click “Apply sync settings to installed Skills”. The library is not changed; removed published copies are backed up, removed from tool directories, and recorded in the task log.",
+    defaultSyncTargetsHelp: "Defaults to Claude Code and Codex. Antigravity App and IDE share one copy, also readable by the CLI.",
+    defaultSyncTargetsApplyHelp: "Save first. Future installs, updates and restores use the saved targets. Saving deletes nothing. Applying settings backs up and removes deselected copies, logs the task and keeps the library intact.",
     syncBackupKeep: "Sync backups to keep",
     syncInstalledSkills: "Apply sync settings to installed Skills",
     syncingSkills: "Syncing",
@@ -993,7 +1006,6 @@ const COPY = {
     githubRateLimitResetAt: "Last rate limit reset time",
     directoryReady: "Directory ready",
     directoryInvalid: "Directory unavailable",
-    taskBehavior: "Task behavior",
     autoCheckInterval: "Auto-check interval",
     githubAuthentication: "GitHub authentication",
     p1Disabled: "P1 disabled",
@@ -1071,7 +1083,7 @@ const COPY = {
     migrationCancelled: "Migration cancelled.",
     migrationFailed: "Migration operation failed.",
     detectionPreview: "Detection preview",
-    detectionPreviewText: "Public repository, ref main, no Skill found unless SKILL.md is detected.",
+    detectionPreviewText: "SKILL.md identifies a Skill repository. Existing GitHub notes are kept. Edit them in the details pane.",
     firstRepositoryTitle: "Add your first repository",
     firstRepositoryText: "Start with a GitHub repository. Generic repositories can be backed up, and Skills appear only after SKILL.md is detected.",
     noFilteredRepositoriesTitle: "No matching repositories",
@@ -1256,26 +1268,9 @@ function displayValue(value: unknown, language: string): string {
   return value;
 }
 
-const fallbackSyncTargets: SyncTarget[] = [
-  { id: "claude", label: "Claude Code", path: "~/.claude/skills", exists: false },
-  { id: "codex", label: "Codex", path: "~/.codex/skills", exists: false },
-  { id: "gemini", label: "Gemini", path: "~/.gemini/skills", exists: false },
-  { id: "opencode", label: "OpenCode", path: "~/.config/opencode/skills", exists: false },
-  { id: "openclaw", label: "OpenClaw", path: "~/.openclaw/skills", exists: false },
-  { id: "hermes", label: "Hermes", path: "~/.hermes/skills", exists: false },
-];
-
-function syncTargetLabel(targetId: string, targets: SyncTarget[] = fallbackSyncTargets) {
-  return targets.find((target) => target.id === targetId)?.label || targetId;
-}
-
-function syncTargetSummary(
-  targetIds: string[] = [],
-  targets: SyncTarget[] = fallbackSyncTargets,
-  language = "zh",
-) {
+function syncTargetSummary(targetIds: string[], targets: SyncTarget[], language: string) {
   if (!targetIds.length) return getCopy(language, "syncTargetsNone");
-  return targetIds.map((id) => syncTargetLabel(id, targets)).join(", ");
+  return targetIds.map((id) => targets.find((target) => target.id === id)?.label || id).join(", ");
 }
 
 function displayRepoName(value: string, language = "zh") {
@@ -1409,7 +1404,7 @@ function tokenStatusLabel(
 }
 
 function formatNextRun(value: Date | null, language = "zh") {
-  if (!value) return language === "zh" ? "未启用" : "disabled";
+  if (!value) return "";
   return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en-US", {
     hour: "2-digit",
     minute: "2-digit",
@@ -1480,7 +1475,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   const demoFocus = initialParam("focus", "none", ["none", "plugin-row"]);
   const initialTab = initialParam("tab", "repositories", navItems.map((item) => item.id));
   const detectedDesktopRuntime = isDesktopRuntime();
-  const appService = useMemo(
+  const appService = useMemo<AppService>(
     () => injectedAppService ?? (detectedDesktopRuntime
       ? new TauriAppService()
       : new DemoAppService({ mode: demoMode })),
@@ -1548,19 +1543,15 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef<number | undefined>(undefined);
   const [pendingActions, setPendingActions] = useState<Record<string, boolean>>({});
-  const [backupRoot, setBackupRoot] = useState("~/SkillRepoBackups");
+  const [noteDirty, setNoteDirty] = useState(false);
+  const draftBlocked = noteDirty || Object.keys(pendingActions).some((key) => key.startsWith("note:"));
+  const { editor, draft, expected, syncDirty, changed, running, applySettings, canRun } = useSavedSettings(appService);
+  const { setBackupRoot, setSkillsRoot, availableSyncTargets } = editor;
+  const backupRoot = running?.backupRoot ?? editor.backupRoot;
   const backupRootRef = useRef(backupRoot);
-  const [skillsRoot, setSkillsRoot] = useState("~/SkillRepoTracker/skills");
-  const [defaultSyncTargets, setDefaultSyncTargets] = useState<string[]>([]);
-  const [availableSyncTargets, setAvailableSyncTargets] = useState(fallbackSyncTargets);
-  const [syncBackupKeep, setSyncBackupKeep] = useState(5);
+  const skillsRoot = running?.skillLibraryRoot ?? editor.skillsRoot;
+  const { autoCheckInterval = 60, autoCheckEnabled, autoBackupEnabled } = running || {};
   const [directoryStatus, setDirectoryStatus] = useState<DirectoryStatus>({});
-  const [autoCheckInterval, setAutoCheckInterval] = useState(60);
-  const [autoCheckEnabled, setAutoCheckEnabled] = useState(false);
-  const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
-  const [githubTokenConfigured, setGithubTokenConfigured] = useState(false);
-  const [githubTokenStatus, setGithubTokenStatus] = useState("not_configured");
-  const [githubTokenLastVerified, setGithubTokenLastVerified] = useState<string | null>(null);
   const [githubAccounts, setGithubAccounts] = useState<GitHubAccount[]>([]);
   const [githubRepositories, setGithubRepositories] = useState<GitHubRepository[]>([]);
   const [appMetadata, setAppMetadata] = useState<AppMetadata>(APP_METADATA);
@@ -1667,7 +1658,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!promptDirty && !credentialDirty) return;
+      if (!promptDirty && !credentialDirty && !document.querySelector('[data-guard-close="true"]')) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1677,6 +1668,12 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     let unlisten: (() => void) | undefined;
     if (desktopRuntime) {
       void getCurrentWindow().onCloseRequested(async (event) => {
+        if (document.querySelector('[data-guard-close="true"]') && !window.confirm(language === "zh"
+          ? "AI 操作尚未完成或有未保存的修改。退出会丢失草稿，已发出的请求仍可能计费。确定退出？"
+          : "AI work is pending or unsaved. Quit and discard drafts? Sent requests may still be billed.")) {
+          event.preventDefault();
+          return;
+        }
         if (credentialDirty && credentialLeaveGuard.current && !await credentialLeaveGuard.current()) { event.preventDefault(); return; }
         if (!promptDirty) return;
         const canClose = promptLeaveGuard.current
@@ -1751,22 +1748,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
   function failOptimisticTask(actionKey: string, taskId: string | undefined, error: unknown, fallback: string) {
     finishOptimisticTask(actionKey, taskId, { error });
-    showToast(errorMessage(error, t(fallback)));
-  }
-
-  function applySettings(settings: AppSettings | null | undefined) {
-    if (!settings) return;
-    setBackupRoot(settings.backupRoot || "~/SkillRepoBackups");
-    setSkillsRoot(settings.skillLibraryRoot || settings.skillsRoot || "~/SkillRepoTracker/skills");
-    setDefaultSyncTargets(settings.defaultSyncTargets || []);
-    setAvailableSyncTargets(settings.availableSyncTargets?.length ? settings.availableSyncTargets : fallbackSyncTargets);
-    setSyncBackupKeep(settings.syncBackupKeep || 5);
-    setAutoCheckInterval(settings.autoCheckInterval || 60);
-    setAutoCheckEnabled(Boolean(settings.autoCheckEnabled));
-    setAutoBackupEnabled(Boolean(settings.autoBackupEnabled));
-    setGithubTokenConfigured(Boolean(settings.githubTokenConfigured));
-    setGithubTokenStatus(settings.githubTokenStatus || (settings.githubTokenConfigured ? "saved_unverified" : "not_configured"));
-    setGithubTokenLastVerified(settings.githubTokenLastVerified || null);
+    showToast(localizedApiErrorMessage(error, language, t(fallback)));
   }
 
   function clearBootstrapState() {
@@ -1823,6 +1805,16 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   }, [appService]);
 
   const settingsProps: PreferencesProps = {
+    deepSeek: desktopRuntime ? appService.deepSeek : undefined,
+    workspace: {
+      changed,
+      session: desktopRuntime ? appService.workspaceSession : undefined,
+      copyText: copyPromptText,
+      refresh: async (active) => {
+        await refreshAppState(active);
+        if (active()) closeActiveInspector();
+      },
+    },
     vault: { transport: appService.credentialTransport, language, demo: !desktopRuntime,
       onOpenVault: () => { void switchActiveTab("credentials"); }, copyText: copyPromptText },
     language,
@@ -1831,24 +1823,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     setTheme,
     density,
     setDensity,
-    backupRoot,
-    setBackupRoot,
-    skillsRoot,
-    setSkillsRoot,
-    defaultSyncTargets,
-    setDefaultSyncTargets,
-    availableSyncTargets,
-    syncBackupKeep,
-    setSyncBackupKeep,
-    autoCheckInterval,
-    setAutoCheckInterval,
-    autoCheckEnabled,
-    setAutoCheckEnabled,
-    autoBackupEnabled,
-    setAutoBackupEnabled,
-    githubTokenConfigured,
-    githubTokenStatus,
-    githubTokenLastVerified,
+    ...editor,
     nextAutoCheckAt,
     nextAutoBackupAt,
     directoryStatus,
@@ -2097,7 +2072,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   async function chooseDirectory(kind: "backupRoot" | "skillsRoot") {
     if (!desktopRuntime) return;
     try {
-      const currentPath = kind === "backupRoot" ? backupRoot : skillsRoot;
+      const currentPath = kind === "backupRoot" ? editor.backupRoot : editor.skillsRoot;
       const selected = await api.pickDirectory(currentPath);
       const path = Array.isArray(selected) ? selected[0] : selected;
       if (!path) return;
@@ -2106,7 +2081,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       } else if (kind === "skillsRoot") {
         setSkillsRoot(path);
       }
-      await validateDirectory(kind, path);
+      await validateDirectory(kind === "skillsRoot" ? "skillLibraryRoot" : kind, path);
     } catch (error: unknown) {
       showToast(errorMessage(error, t("directoryInvalid")));
     }
@@ -2148,6 +2123,12 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   async function syncInstalledSkills() {
     const actionKey = "syncInstalledSkills";
     if (isPending(actionKey)) return;
+    if (!expected || isPending("persistSettings") || syncDirty) {
+      showToast(language === "zh"
+        ? "请先保存同步设置，再应用到已安装 Skills。"
+        : "Save sync settings before applying them to installed Skills.");
+      return;
+    }
     const optimisticTaskId = beginOptimisticTask(actionKey, {
       kind: "Apply Skill sync settings",
       target: "Installed Skills",
@@ -2156,7 +2137,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     });
     if (desktopRuntime) {
       try {
-        const nextSkills = await api.syncInstalledSkills();
+        const nextSkills = await api.syncInstalledSkills(expected);
         const nextTasks = await api.listTasks();
         setSkills(nextSkills);
         setTasks(nextTasks);
@@ -2188,7 +2169,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         setTasks(nextTasks);
         if (selectedSkillId === skillId) {
           const detail = await api.getSkillDetail(skillId);
-          setSkillDetail(detail);
+          if (skillDetailRequestRef.current === skillId) setSkillDetail(detail);
         }
         showToast(t("syncTargetsSaved"));
       } catch (error: unknown) {
@@ -2198,18 +2179,13 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       }
       return;
     }
-    setSkills((items) =>
-      items.map((item) =>
-        item.id === skillId
-          ? {
-              ...item,
-              syncTargetsMode: mode,
-              syncTargets: targets,
-              resolvedSyncTargets: mode === "custom" ? targets : defaultSyncTargets,
-            }
-          : item,
-      ),
-    );
+    const update = {
+      syncTargetsMode: mode,
+      syncTargets: targets,
+      resolvedSyncTargets: mode === "custom" ? targets : running?.defaultSyncTargets || [],
+    };
+    setSkills(items => items.map(item => item.id === skillId ? { ...item, ...update } : item));
+    setSkillDetail(item => item?.id === skillId ? { ...item, ...update } : item);
     showToast(t("syncTargetsSaved"));
     setActionPending(actionKey, false);
   }
@@ -2230,34 +2206,59 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     }
   }
 
+  const aiEnabled = desktopRuntime && !!appService.deepSeek;
+  function singleNote(item: UiRepository | UiSkill) {
+    return aiEnabled && <DeepSeekTrigger single language={language} blocked={draftBlocked}
+      onClick={() => openAiNotes([item], "single")} />;
+  }
+
+  function openAiNotes(items: (GitHubRepository | UiRepository | UiSkill)[], mode: "single" | "batch") {
+    if (draftBlocked) return;
+    const privateKeys = new Set(githubRepositories.filter((repo) => repo.private).map(githubRepositoryNoteKey));
+    const candidates: NoteCandidate[] = items.map((item) => {
+      const base = { expectedNote: item.note || "" };
+      if ("accountId" in item) {
+        return { ...base, key: githubRepositoryNoteKey(item), title: item.fullName, private: item.private,
+          identity: { target: "githubRepository", accountId: item.accountId, fullName: item.fullName } };
+      }
+      if ("remoteSha" in item) {
+        const key = trackedRepositoryNoteKey(item);
+        return { ...base, key, title: item.name, private: privateKeys.has(key),
+          identity: { target: "repository", id: item.id } };
+      }
+      return { ...base, key: item.id, title: item.name, source: item.repo,
+        private: privateKeys.has(`github:${item.repo.toLowerCase()}`), identity: { target: "skill", id: item.id } };
+    });
+    setModal({ type: "ai-notes", candidates, mode });
+  }
+
+  function applyNotes(skillsOnly: boolean, notes: Map<string, string>) {
+    function update<T extends { note?: string }>(item: T, key: string) {
+      const note = notes.get(key);
+      return note === undefined ? item : { ...item, note };
+    }
+    workspaceController.invalidate(true);
+    if (skillsOnly) {
+      setSkills((items) => items.map((item) => update(item, item.id)));
+      setSkillDetail((item) => item && update(item, item.id));
+    } else {
+      setRepositories((items) => items.map((item) => update(item, trackedRepositoryNoteKey(item))));
+      setGithubRepositories((items) => items.map((item) => update(item, githubRepositoryNoteKey(item))));
+    }
+  }
+
   function applyNoteUpdate(
     target: NoteTarget,
     entityKey: string,
     note: string,
     id?: string,
   ) {
-    if (target === "repository" || target === "githubRepository") {
-      setRepositories((items) =>
-        items.map((item) =>
-          trackedRepositoryNoteKey(item) === entityKey ? { ...item, note } : item,
-        ),
-      );
-      setGithubRepositories((items) =>
-        items.map((item) =>
-          githubRepositoryNoteKey(item) === entityKey ? { ...item, note } : item,
-        ),
-      );
+    if (target !== "plugin") {
+      applyNotes(target === "skill", new Map([[entityKey, note]]));
       return;
     }
-    if (target === "skill") {
-      setSkills((items) => items.map((item) => (item.id === id ? { ...item, note } : item)));
-      setSkillDetail((detail) => (detail && detail.id === id ? { ...detail, note } : detail));
-      return;
-    }
-    if (target === "plugin") {
-      setPlugins((items) => items.map((item) => (item.id === id ? { ...item, note } : item)));
-      setPluginDetail((detail) => (detail && detail.id === id ? { ...detail, note } : detail));
-    }
+    setPlugins((items) => items.map((item) => (item.id === id ? { ...item, note } : item)));
+    setPluginDetail((detail) => (detail && detail.id === id ? { ...detail, note } : detail));
   }
 
   async function saveItemNote(target: NoteTarget, item: NoteItem, note: string) {
@@ -2281,7 +2282,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
           };
     try {
       const result = desktopRuntime
-        ? await api.updateItemNote(request)
+        ? await api.updateItemNote({ ...request, expectedNote: item.note ?? "" })
         : {
             entityKey:
               target === "githubRepository"
@@ -2488,22 +2489,17 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   async function persistSettings() {
     const actionKey = "persistSettings";
     if (isPending(actionKey)) return;
+    if (!expected) {
+      showToast(language === "zh" ? "请先刷新应用数据，再保存设置。" : "Reload app data before saving settings.");
+      return;
+    }
     setActionPending(actionKey, true);
     try {
-      const nextSettings = await appService.updateSettings({
-        backupRoot,
-        skillLibraryRoot: skillsRoot,
-        skillsRoot,
-        defaultSyncTargets,
-        syncBackupKeep,
-        autoCheckInterval,
-        autoCheckEnabled,
-        autoBackupEnabled,
-      });
+      const nextSettings = await appService.updateSettings(draft, expected);
       applySettings(nextSettings);
       showToast(t("settingsSaved"));
     } catch (error: unknown) {
-      showToast(errorMessage(error, t("rootSaved")));
+      showToast(localizedApiErrorMessage(error, language, t("directoryInvalid")));
     } finally {
       setActionPending(actionKey, false);
     }
@@ -2775,7 +2771,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       backupRoot: backupRootRef.current,
     });
     finishWorkspaceTask(actionKey, optimisticTaskId, result, () => {
-      setModal(null);
+      setModal((visible) => visible?.type === "backup" ? null : visible);
       showToast(t("backupCreated"));
     });
   }
@@ -2786,7 +2782,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       try {
         const conflict = await api.getSkillUpdateConflict(skill.id);
         setActiveSkillConflict(conflict);
-        setModal({ type: "skill-conflict", skillId: skill.id });
+        setModal((visible) => visible ?? { type: "skill-conflict", skillId: skill.id });
       } catch (error: unknown) {
         showToast(errorMessage(error, t("conflictLoadFailed")));
       }
@@ -2832,7 +2828,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         ...items,
       ];
     });
-    setModal({ type: "skill-conflict", skillId: skill.id });
+    setModal((visible) => visible ?? { type: "skill-conflict", skillId: skill.id });
   }
 
   async function handleSkillAction(skill: UiSkill) {
@@ -2865,7 +2861,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         setTasks(nextTasks);
         if (outcome.kind === "conflict") {
           setActiveSkillConflict(outcome.conflict);
-          setModal({ type: "skill-conflict", skillId: skill.id });
+          setModal((visible) => visible ?? { type: "skill-conflict", skillId: skill.id });
           showToast(t("conflictDetected"));
         } else {
           setActiveSkillConflict((conflict) => conflict?.skillId === skill.id ? null : conflict);
@@ -3264,7 +3260,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     }
     try {
       const browsers = await api.listSystemBrowsers();
-      setModal({ type: "browser-choice", url, browsers });
+      setModal((visible) => visible ?? { type: "browser-choice", url, browsers });
     } catch (error: unknown) {
       showToast(errorMessage(error, t("openUrlFailed")));
     }
@@ -3288,11 +3284,11 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   }
 
   async function runScheduledCheck() {
-    await checkAllRepos();
+    if (await canRun("autoCheckEnabled")) await checkAllRepos();
   }
 
   async function runScheduledBackup() {
-    await confirmBackup("updated");
+    if (await canRun("autoBackupEnabled")) await confirmBackup("updated");
   }
 
   useEffect(() => {
@@ -3327,7 +3323,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
   useEffect(() => {
     function handleEscape(event: KeyboardEvent) {
-      if (event.key === "Escape" && !modal) {
+      if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented && !modal) {
         closeActiveInspector();
       }
     }
@@ -3403,6 +3399,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         >
           {activeTab === "repositories" && (
             <RepositoriesView
+              draftBlocked={draftBlocked}
+              draftNotes={aiEnabled ? () => openAiNotes(repositoryPage.filteredItems, "batch") : undefined}
               repos={pagedRepos}
               selectedRepo={inspectorRepo}
               selectedRows={selectedRows}
@@ -3434,6 +3432,9 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
           {activeTab === "github" && (
             <GitHubWorkbench
+              draftBlocked={draftBlocked}
+              draftNotes={aiEnabled ? openAiNotes : undefined}
+              aiLanguage={language}
               accounts={githubAccounts}
               repositories={githubRepositories}
               activeAccountId={activeGithubAccountId}
@@ -3456,6 +3457,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
           {activeTab === "skills" && (
             <SkillsView
+              draftBlocked={draftBlocked}
+              draftNotes={aiEnabled && skillFilter !== "deleted" ? () => openAiNotes(filteredSkills, "batch") : undefined}
               skills={filteredSkills}
               skillFilter={skillFilter}
               setSkillFilter={setSkillFilter}
@@ -3541,13 +3544,13 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
           )}
 
           {activeTab === "settings" && (
-            <SettingsView
-              {...settingsProps}
-            />
+            <SettingsView {...settingsProps} />
           )}
 
           {activeTab === "repositories" && inspectorRepo && (
             <Inspector
+              singleAction={singleNote(inspectorRepo)}
+              onNoteDirty={setNoteDirty}
               key={inspectorRepo.id}
               repo={inspectorRepo}
               setActiveTab={switchActiveTab}
@@ -3567,6 +3570,10 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
           )}
           {activeTab === "skills" && selectedSkill && (
             <SkillInspector
+              singleAction={selectedSkill.status !== "deleted" && !skillDetailLoading && singleNote({
+                ...selectedSkill, note: skillDetail?.note ?? selectedSkill.note,
+              })}
+              onNoteDirty={setNoteDirty}
               skill={selectedSkill}
               detail={skillDetail}
               loading={skillDetailLoading}
@@ -3577,7 +3584,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
               setInspectorRepoId={setInspectorRepoId}
               repositories={repositories}
               availableSyncTargets={availableSyncTargets}
-              defaultSyncTargets={defaultSyncTargets}
+              defaultSyncTargets={running?.defaultSyncTargets || []}
               updateSkillSyncTargets={updateSkillSyncTargets}
               openSkillConflict={openSkillConflict}
               recheckSkillConflict={recheckSkillConflictFromInspector}
@@ -3655,6 +3662,11 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
           </span>
         )}
       </footer>
+
+      {modal?.type === "ai-notes" && desktopRuntime && appService.deepSeek && (
+        <DeepSeekNotes mode={modal.mode} service={appService.deepSeek} language={language} candidates={modal.candidates}
+          onClose={() => setModal(null)} onApplied={applyNotes} />
+      )}
 
       {modal?.type === "add" && (
         <AddRepoModal
@@ -3988,6 +4000,8 @@ function Toolbar({
 }
 
 export function RepositoriesView({
+  draftNotes,
+  draftBlocked,
   repos,
   selectedRepo,
   selectedRows,
@@ -4039,7 +4053,11 @@ export function RepositoriesView({
     <section className="main-pane has-pagination">
       <div className="pane-header">
         <div>
-          <h1>{t("repositoriesTitle")}</h1>
+          <div className="ds-title">
+            <h1>{t("repositoriesTitle")}</h1>
+            {draftNotes && <DeepSeekTrigger blocked={draftBlocked} language={language}
+              empty={!repos.length} onClick={draftNotes} />}
+          </div>
           <p>{t("repositoriesSubtitle")}</p>
         </div>
         <div className="segmented" role="group" aria-label={t("repositoriesTitle")}>
@@ -4239,6 +4257,8 @@ export function RepositoriesView({
 }
 
 type InspectorProps = {
+  singleAction?: ReactNode;
+  onNoteDirty: (dirty: boolean) => void;
   repo: UiRepository;
   setActiveTab: (tab: string) => void | Promise<void>;
   setModal: Dispatch<SetStateAction<AppModal | null>>;
@@ -4256,6 +4276,8 @@ type InspectorProps = {
 };
 
 function Inspector({
+  onNoteDirty,
+  singleAction,
   repo,
   setActiveTab,
   setModal,
@@ -4390,6 +4412,9 @@ function Inspector({
 
       <Section title={t("note")}>
         <NoteEditor
+          singleAction={singleAction}
+          onDirty={onNoteDirty}
+          savedNote={repo.note || ""}
           actionKey={`note:repository:${repo.id}`}
           isPending={isPending}
           note={noteDraft}
@@ -4500,6 +4525,9 @@ function Detail({ label, value, mono, link }: DetailProps) {
 }
 
 type NoteEditorProps = {
+  singleAction?: ReactNode;
+  onDirty: (dirty: boolean) => void;
+  savedNote: string;
   actionKey: string;
   isPending: (key: string) => boolean;
   note: string;
@@ -4509,7 +4537,12 @@ type NoteEditorProps = {
   t: Translate;
 };
 
-function NoteEditor({ actionKey, isPending, note, onChange, onClear, onSave, t }: NoteEditorProps) {
+function NoteEditor({ actionKey, isPending, note, onChange, onClear, onSave, t, onDirty, savedNote, singleAction }: NoteEditorProps) {
+  const dirty = note !== savedNote;
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   const pending = isPending(actionKey);
   return (
     <div className="note-editor">
@@ -4525,12 +4558,15 @@ function NoteEditor({ actionKey, isPending, note, onChange, onClear, onSave, t }
         <Button disabled={!note || pending} onClick={onClear}>
           {t("clearNote")}
         </Button>
+        {singleAction}
       </div>
     </div>
   );
 }
 
 export function SkillsView({
+  draftNotes,
+  draftBlocked,
   skills,
   skillFilter,
   setSkillFilter,
@@ -4619,7 +4655,11 @@ export function SkillsView({
     <section className={`main-pane has-subfilter ${hasInspector ? "" : "single"}`}>
       <div className="pane-header">
         <div>
-          <h1>{t("skillsTitle")}</h1>
+          <div className="ds-title">
+            <h1>{t("skillsTitle")}</h1>
+            {draftNotes && <DeepSeekTrigger blocked={draftBlocked} language={language}
+              empty={!skills.length} onClick={draftNotes} />}
+          </div>
           <p>{t("skillsSubtitle")}</p>
         </div>
         <div className="segmented" role="group" aria-label={t("skillsTitle")}>
@@ -4761,6 +4801,8 @@ export function SkillsView({
 }
 
 function SkillInspector({
+  onNoteDirty,
+  singleAction,
   skill,
   detail,
   loading,
@@ -4785,7 +4827,7 @@ function SkillInspector({
   const activeDetail = detail || skill;
   const syncMode = activeDetail.syncTargetsMode || "inherit";
   const customTargets = activeDetail.syncTargets || [];
-  const resolvedTargets = activeDetail.resolvedSyncTargets || skill.resolvedSyncTargets || [];
+  const resolvedTargets = syncMode === "custom" ? customTargets : defaultSyncTargets;
   const publishedTargets = activeDetail.publishedTargets || skill.publishedTargets || [];
   const syncPending = isPending?.(`syncTargets:${skill.id}`);
   const [noteDraft, setNoteDraft] = useState(activeDetail.note || "");
@@ -4900,6 +4942,9 @@ function SkillInspector({
 
       <Section title={t("note")}>
         <NoteEditor
+          singleAction={singleAction}
+          onDirty={onNoteDirty}
+          savedNote={activeDetail.note || ""}
           actionKey={`note:skill:${skill.id}`}
           isPending={isPending}
           note={noteDraft}
@@ -5031,6 +5076,8 @@ function PreferencesModal({ onClose, ...props }: PreferencesModalProps) {
 }
 
 function PreferencesPanel({
+  deepSeek,
+  workspace,
   vault,
   language,
   setLanguage,
@@ -5069,7 +5116,6 @@ function PreferencesPanel({
   chooseDirectory,
   validateDirectory,
   syncInstalledSkills,
-  persistSettings,
   showToast,
   exportMigrationPackage,
   importMigrationPackage,
@@ -5079,92 +5125,13 @@ function PreferencesPanel({
   isPending,
   t,
 }: PreferencesProps) {
+  const directoryChecks = [directoryStatus.backupRoot, directoryStatus.skillLibraryRoot].filter((item, index) =>
+    item && (!item.path || item.path === (index === 0 ? backupRoot : skillsRoot)));
+  const invalid = directoryChecks.find(item => !item.writable);
   return (
     <div className={`settings-layout ${compact ? "compact-settings" : ""}`}>
       <div className="settings-main-column">
-        <CredentialSettings transport={vault.transport} language={vault.language} onOpenVault={vault.onOpenVault} demo={vault.demo} copyText={vault.copyText} />
-        <SettingsSection title={t("appearanceLanguage")}>
-          <SettingRow label={t("theme")}>
-            <div className="choice-row">
-              <button
-                aria-pressed={theme === "light"}
-                className={theme === "light" ? "selected" : ""}
-                onClick={() => setTheme("light")}
-                type="button"
-              >
-                {t("lightTheme")}
-              </button>
-              <button
-                aria-pressed={theme === "dark"}
-                className={theme === "dark" ? "selected" : ""}
-                onClick={() => setTheme("dark")}
-                type="button"
-              >
-                {t("darkTheme")}
-              </button>
-            </div>
-          </SettingRow>
-          <SettingRow label={t("language")}>
-            <div className="choice-row">
-              <button
-                aria-pressed={language === "zh"}
-                className={language === "zh" ? "selected" : ""}
-                onClick={() => setLanguage("zh")}
-                type="button"
-              >
-                {t("chinese")}
-              </button>
-              <button
-                aria-pressed={language === "en"}
-                className={language === "en" ? "selected" : ""}
-                onClick={() => setLanguage("en")}
-                type="button"
-              >
-                {t("english")}
-              </button>
-            </div>
-          </SettingRow>
-          <SettingRow label={t("density")}>
-            <div className="choice-row">
-              <button
-                aria-pressed={density === "comfortable"}
-                className={density === "comfortable" ? "selected" : ""}
-                onClick={() => setDensity("comfortable")}
-                type="button"
-              >
-                {t("comfortable")}
-              </button>
-              <button
-                aria-pressed={density === "compact"}
-                className={density === "compact" ? "selected" : ""}
-                onClick={() => setDensity("compact")}
-                type="button"
-              >
-                {t("compact")}
-              </button>
-            </div>
-          </SettingRow>
-        </SettingsSection>
-
-        <SettingsSection title={t("taskBehavior")}>
-          <SettingRow controlId="auto-check-interval-input" label={t("autoCheckInterval")}>
-            <div className="range-row">
-              <input
-                id="auto-check-interval-input"
-                max="180"
-                min="15"
-                onChange={(event) => setAutoCheckInterval(Number(event.target.value))}
-                step="15"
-                type="range"
-                value={autoCheckInterval}
-              />
-              <strong>{language === "zh" ? `${autoCheckInterval} 分钟` : `${autoCheckInterval} min`}</strong>
-            </div>
-          </SettingRow>
-        </SettingsSection>
-
-        {/* Pair half-width cards before wide cards so CSS Grid cannot leave a row hole. */}
-        <SettingsSection title={t("backupRoot")} wide>
+        <SettingsSection title={language === "zh" ? "目录与技能同步" : "Folders and Skill sync"} wide>
           <SettingRow
             controlId="backup-root-input"
             description={t("backupRootHelp")}
@@ -5233,9 +5200,10 @@ function PreferencesPanel({
             </div>
             <p className="settings-note">{t("defaultSyncTargetsApplyHelp")}</p>
           </SettingRow>
-          <SettingRow label={t("syncBackupKeep")}>
+          <SettingRow controlId="sync-backup-keep-input" label={t("syncBackupKeep")}>
             <div className="range-row">
               <input
+                id="sync-backup-keep-input"
                 max="20"
                 min="1"
                 onChange={(event) => setSyncBackupKeep(Number(event.target.value))}
@@ -5255,57 +5223,37 @@ function PreferencesPanel({
               {t("syncInstalledSkills")}
             </Button>
           </div>
-          <p
-            className={
-              directoryStatus?.backupRoot?.writable === false ||
-              directoryStatus?.skillsRoot?.writable === false ||
-              directoryStatus?.skillLibraryRoot?.writable === false
-                ? "settings-note warning"
-                : "settings-note"
-            }
-          >
-            {directoryStatus?.backupRoot?.message ||
-              directoryStatus?.skillsRoot?.message ||
-              directoryStatus?.skillLibraryRoot?.message ||
-              t("directoryReady")}
-          </p>
+          {invalid ? <p className="settings-note warning">{invalid.message || t("directoryInvalid")}</p>
+            : directoryChecks.length === 2 && <p className="settings-note">{t("directoryReady")}</p>}
         </SettingsSection>
 
-        <SettingsSection title={t("schedule")} note={t("scheduleSavedOnly")}>
-          <SettingRow label={t("autoCheckEnabled")}>
-            <label className="switch-row compact-switch">
-              <input
-                checked={autoCheckEnabled}
-                onChange={(event) => setAutoCheckEnabled(event.target.checked)}
-                type="checkbox"
-              />
-              <span>{language === "zh" ? `每 ${autoCheckInterval} 分钟检测一次` : `Every ${autoCheckInterval} minutes`}</span>
-            </label>
-          </SettingRow>
-          <SettingRow label={t("autoBackupEnabled")}>
-            <label className="switch-row compact-switch">
-              <input
-                checked={autoBackupEnabled}
-                onChange={(event) => setAutoBackupEnabled(event.target.checked)}
-                type="checkbox"
-              />
-              <span>{language === "zh" ? "仅备份有更新仓库" : "Updated repositories only"}</span>
-            </label>
-          </SettingRow>
-          <div className="status-card compact-status">
-            <span>{t("nextRun")}</span>
-            <strong>
-              {autoCheckEnabled
-                ? formatNextRun(nextAutoCheckAt, language)
-                : autoBackupEnabled
-                  ? formatNextRun(nextAutoBackupAt, language)
-                  : t("autoCheckDisabled")}
-            </strong>
-          </div>
-        </SettingsSection>
+        <ScheduleSettings
+          autoCheckInterval={autoCheckInterval}
+          setAutoCheckInterval={setAutoCheckInterval}
+          autoCheckEnabled={autoCheckEnabled}
+          setAutoCheckEnabled={setAutoCheckEnabled}
+          autoBackupEnabled={autoBackupEnabled}
+          setAutoBackupEnabled={setAutoBackupEnabled}
+          nextCheck={formatNextRun(nextAutoCheckAt, language)}
+          nextBackup={formatNextRun(nextAutoBackupAt, language)}
+          language={language}
+          t={t}
+        />
+        <AppearanceSettings
+          theme={theme}
+          setTheme={setTheme}
+          density={density}
+          setDensity={setDensity}
+          language={language}
+          setLanguage={setLanguage}
+          t={t}
+        />
+        <CredentialSettings transport={vault.transport} language={vault.language} onOpenVault={vault.onOpenVault} demo={vault.demo} copyText={vault.copyText} />
       </div>
 
       <aside className="settings-side-column">
+        {!compact && <DeepSeekSettings service={deepSeek} language={language} />}
+        {!compact && <WorkspaceAgentSettings access={workspace} language={language} demo={!desktopRuntime} />}
         <SettingsSection title={t("githubAuthentication")} note={t("authP1Text")}>
           <div className="status-card compact-status">
             <span>{t("tokenStatus")}</span>
@@ -5323,53 +5271,17 @@ function PreferencesPanel({
           </div>
         </SettingsSection>
 
-        <SettingsSection title={t("dataMigration")} note={t("dataMigrationHelp")}>
-          <label className="switch-row compact-switch migration-prompt-toggle">
-            <input
-              checked={migrationIncludePrompts}
-              onChange={(event) => setMigrationIncludePrompts(event.target.checked)}
-              type="checkbox"
-            />
-            <span>{t("migrationIncludePrompts")}</span>
-          </label>
-          <p className="settings-note">{t("migrationV1Hint")}</p>
-          {migrationIncludePrompts && (
-            <p className="settings-note warning migration-secret-warning" role="alert">
-              {t("migrationPromptSecretWarning")}
-            </p>
-          )}
-          <label className="migration-strategy-field">
-            <span>{t("migrationConflictStrategy")}</span>
-            <select
-              aria-label={t("migrationConflictStrategy")}
-              onChange={(event) => setMigrationConflictStrategy(event.target.value as MigrationConflictStrategy)}
-              value={migrationConflictStrategy}
-            >
-              <option value="keep-local">{t("migrationKeepLocal")}</option>
-              <option value="overwrite">{t("migrationOverwrite")}</option>
-              <option value="duplicate">{t("migrationDuplicate")}</option>
-            </select>
-          </label>
-          <div className="action-grid">
-            <Button
-              onClick={exportMigrationPackage}
-              pending={isPending("exportMigrationPackage")}
-              pendingLabel={t("exporting")}
-            >
-              {t("exportData")}
-            </Button>
-            <Button
-              onClick={importMigrationPackage}
-              pending={isPending("importMigrationPackage")}
-              pendingLabel={t("importing")}
-            >
-              {t("importData")}
-            </Button>
-          </div>
-          <p className="settings-note">{t("migrationTokenNote")}</p>
-          {migrationStatus && <p className="settings-note migration-status">{migrationStatus}</p>}
-        </SettingsSection>
-
+        <MigrationSettings
+          migrationIncludePrompts={migrationIncludePrompts}
+          setMigrationIncludePrompts={setMigrationIncludePrompts}
+          migrationConflictStrategy={migrationConflictStrategy}
+          setMigrationConflictStrategy={setMigrationConflictStrategy}
+          migrationStatus={migrationStatus}
+          exportMigrationPackage={exportMigrationPackage}
+          importMigrationPackage={importMigrationPackage}
+          isPending={isPending}
+          t={t}
+        />
         <AboutPanel
           appMetadata={appMetadata}
           onCheckForUpdates={checkForUpdates}
@@ -5379,45 +5291,6 @@ function PreferencesPanel({
           t={t}
         />
       </aside>
-    </div>
-  );
-}
-
-type SettingsSectionProps = {
-  title: ReactNode;
-  note?: ReactNode;
-  wide?: boolean;
-  children: ReactNode;
-};
-
-function SettingsSection({ title, note, wide = false, children }: SettingsSectionProps) {
-  return (
-    <section className={`settings-section ${wide ? "wide" : ""}`}>
-      <div className="settings-section-header">
-        <h2>{title}</h2>
-      </div>
-      {note && <p className="settings-note section-note">{note}</p>}
-      <div className="settings-section-body">{children}</div>
-    </section>
-  );
-}
-
-type SettingRowProps = {
-  label: ReactNode;
-  description?: ReactNode;
-  controlId?: string;
-  stacked?: boolean;
-  children: ReactNode;
-};
-
-function SettingRow({ label, description, controlId, stacked = false, children }: SettingRowProps) {
-  return (
-    <div className={`setting-row ${stacked ? "stacked" : ""}`}>
-      <div className="setting-label">
-        {controlId ? <label htmlFor={controlId}>{label}</label> : <span>{label}</span>}
-        {description && <p className="setting-description">{description}</p>}
-      </div>
-      <div className="setting-control">{children}</div>
     </div>
   );
 }

@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { GitHubAccount, GitHubRepository } from "./api";
+import { DeepSeekTrigger } from "./DeepSeekNotes";
 import { shouldIgnoreInspectorDismiss } from "./inspectorDismiss";
 
 type Props = {
+  draftNotes?: (items: GitHubRepository[], mode: "single" | "batch") => void;
+  aiLanguage?: string;
+  draftBlocked?: boolean;
   accounts: GitHubAccount[];
   repositories: GitHubRepository[];
   activeAccountId: string;
@@ -126,6 +130,9 @@ function sortIndicator(active: boolean, direction: SortState["direction"]) {
 }
 
 export function GitHubWorkbench({
+  draftNotes,
+  aiLanguage,
+  draftBlocked,
   accounts,
   repositories,
   activeAccountId,
@@ -201,6 +208,8 @@ export function GitHubWorkbench({
     ? filteredRepos.find((repo) => repoKey(repo) === selectedKey) || null
     : null;
   const [noteDraft, setNoteDraft] = useState("");
+  const aiBlocked = draftBlocked || !!selectedRepo && (noteDraft !== (selectedRepo.note || "") ||
+    isPending(`note:githubRepository:${repoKey(selectedRepo)}`));
 
   useEffect(() => {
     if (selectedKey && !filteredRepos.some((repo) => repoKey(repo) === selectedKey)) {
@@ -243,6 +252,8 @@ export function GitHubWorkbench({
             <p>{t("githubSubtitle")}</p>
           </div>
           <div className="github-header-actions">
+            {draftNotes && <DeepSeekTrigger language={aiLanguage} empty={!filteredRepos.length}
+              blocked={aiBlocked} onClick={() => draftNotes(filteredRepos, "batch")} />}
             <Button disabled={isPending("githubSaveToken")} onClick={onOpenAddAccount}>
               {t("addAccount")}
             </Button>
@@ -529,6 +540,8 @@ export function GitHubWorkbench({
                 >
                   {t("clearNote")}
                 </Button>
+                {draftNotes && <DeepSeekTrigger single language={aiLanguage} blocked={aiBlocked}
+                  onClick={() => draftNotes([selectedRepo], "single")} />}
               </div>
             </div>
           </section>

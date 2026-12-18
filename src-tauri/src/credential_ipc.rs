@@ -103,68 +103,84 @@ impl Drop for Endpoint {
 
 pub(crate) fn bind_listener(root: &Path, vault_id: &str) -> Result<Endpoint, &'static str> {
     verify_root(root, vault_id)?;
-    let directory = endpoint_directory(root, vault_id);
-    if !directory.exists() {
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&directory)
-            .map_err(|_| "ipc_directory_failed")?;
-    }
-    private_path(&directory, true)?;
-    let lock_path = directory.join("host.lock");
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&lock_path)
-        .map_err(|_| "ipc_lock_failed")?;
-    private_path(&lock_path, false)?;
-    // SAFETY: lock is an open descriptor retained for the complete host lifetime.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("host_already_running");
-    }
-    let path = directory.join("ipc");
-    if let Ok(metadata) = fs::symlink_metadata(&path) {
-        if !metadata.file_type().is_socket() {
-            return Err("unsafe_ipc_path");
-        }
-        private_path(&path, false)?;
-        fs::remove_file(&path).map_err(|_| "ipc_cleanup_failed")?;
-    }
-    let listener = UnixListener::bind(&path).map_err(|_| "ipc_bind_failed")?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-        .map_err(|_| "ipc_permissions_failed")?;
-    let metadata = fs::symlink_metadata(&path).map_err(|_| "ipc_unavailable")?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|_| "ipc_unavailable")?;
-    Ok(Endpoint {
-        listener,
-        _lock: lock,
-        path,
-        identity: (metadata.dev(), metadata.ino()),
-    })
+    LocalAddress(endpoint_directory(root, vault_id)).bind_listener()
 }
 
 pub(crate) fn connect_host(root: &Path, vault_id: &str) -> Result<UnixStream, &'static str> {
     verify_root(root, vault_id)?;
-    let directory = endpoint_directory(root, vault_id);
-    private_path(&directory, true)?;
-    let path = directory.join("ipc");
-    private_path(&path, false)?;
-    if !fs::symlink_metadata(&path)
-        .map_err(|_| "host_unavailable")?
-        .file_type()
-        .is_socket()
-    {
-        return Err("unsafe_ipc_path");
+    LocalAddress(endpoint_directory(root, vault_id)).connect_host()
+}
+
+// Callers cannot submit a socket location. The workspace has a separate fixed
+// namespace, impossible for verified vault roots (which must be absolute).
+pub(crate) struct LocalAddress(PathBuf);
+impl LocalAddress {
+    pub(crate) fn workspace() -> Self {
+        Self(endpoint_directory(Path::new("workspace"), "tracker-v1"))
     }
-    let stream = UnixStream::connect(path).map_err(|_| "host_unavailable")?;
-    verify_peer(&stream)?;
-    Ok(stream)
+    pub(crate) fn bind_listener(self) -> Result<Endpoint, &'static str> {
+        let directory = self.0;
+        if !directory.exists() {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&directory)
+                .map_err(|_| "ipc_directory_failed")?;
+        }
+        private_path(&directory, true)?;
+        let lock_path = directory.join("host.lock");
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&lock_path)
+            .map_err(|_| "ipc_lock_failed")?;
+        private_path(&lock_path, false)?;
+        // SAFETY: lock is an open descriptor retained for the complete host lifetime.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err("host_already_running");
+        }
+        let path = directory.join("ipc");
+        if let Ok(metadata) = fs::symlink_metadata(&path) {
+            if !metadata.file_type().is_socket() {
+                return Err("unsafe_ipc_path");
+            }
+            private_path(&path, false)?;
+            fs::remove_file(&path).map_err(|_| "ipc_cleanup_failed")?;
+        }
+        let listener = UnixListener::bind(&path).map_err(|_| "ipc_bind_failed")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .map_err(|_| "ipc_permissions_failed")?;
+        let metadata = fs::symlink_metadata(&path).map_err(|_| "ipc_unavailable")?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|_| "ipc_unavailable")?;
+        Ok(Endpoint {
+            listener,
+            _lock: lock,
+            path,
+            identity: (metadata.dev(), metadata.ino()),
+        })
+    }
+
+    pub(crate) fn connect_host(self) -> Result<UnixStream, &'static str> {
+        let directory = self.0;
+        private_path(&directory, true)?;
+        let path = directory.join("ipc");
+        private_path(&path, false)?;
+        if !fs::symlink_metadata(&path)
+            .map_err(|_| "host_unavailable")?
+            .file_type()
+            .is_socket()
+        {
+            return Err("unsafe_ipc_path");
+        }
+        let stream = UnixStream::connect(path).map_err(|_| "host_unavailable")?;
+        verify_peer(&stream)?;
+        Ok(stream)
+    }
 }
 
 pub(crate) fn read_line(reader: &mut impl BufRead) -> Result<Option<Value>, &'static str> {
@@ -181,7 +197,15 @@ pub(crate) fn read_ipc(
     stream: &mut UnixStream,
     limit: usize,
 ) -> Result<Option<Value>, &'static str> {
-    let deadline = Instant::now() + TIMEOUT;
+    read_with_deadline(stream, limit, TIMEOUT)
+}
+
+pub(crate) fn read_with_deadline(
+    stream: &mut UnixStream,
+    limit: usize,
+    timeout: Duration,
+) -> Result<Option<Value>, &'static str> {
+    let deadline = Instant::now() + timeout;
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];
     loop {

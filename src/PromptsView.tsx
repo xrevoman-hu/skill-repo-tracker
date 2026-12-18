@@ -29,8 +29,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import readGfm from "./readGfm";
+import renderGfm from "./GfmPreview";
 
 import { localizedApiErrorMessage } from "./api";
 
@@ -599,22 +598,12 @@ function SafeMarkdown({
   language: "zh" | "en";
   openExternal?: (url: string) => Promise<void> | void;
 }) {
-  return (
-    <div className="prompt-markdown">
-      <ReactMarkdown
-        components={{
-          a: ({ href, children }) => safeExternalUrl(href || "") ? (
-            <a href={href} onClick={(event) => { event.preventDefault(); void openExternal?.(href || ""); }} rel="noreferrer">{children}</a>
-          ) : <span className="prompt-blocked-link" title={copy[language].blockedLink}>{children}</span>,
-          img: ({ alt, src }) => <span className="prompt-remote-image">{copy[language].remoteImageBlocked.replace("{alt}", alt || src || "")}</span>,
-        }}
-        remarkPlugins={[readGfm]}
-        skipHtml
-      >
-        {content}
-      </ReactMarkdown>
-    </div>
-  );
+  const preview = useMemo(() => renderGfm(content, copy[language].remoteImageBlocked, (href, children) =>
+    safeExternalUrl(href || "") ? (
+      <a href={href} onClick={(event) => { event.preventDefault(); void openExternal?.(href || ""); }} rel="noreferrer">{children}</a>
+    ) : <span className="prompt-blocked-link" title={copy[language].blockedLink}>{children}</span>
+  ), [content, language, openExternal]);
+  return <div className="prompt-markdown">{preview}</div>;
 }
 
 export function PromptsView({

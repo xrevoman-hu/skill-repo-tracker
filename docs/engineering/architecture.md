@@ -7,7 +7,7 @@ ADR 或 `docs/rules/`。
 ## 产品边界
 
 Skill Repo Tracker 是 local-first macOS 桌面应用：React/TypeScript 负责交互，
-Tauri command 是进程边界，Rust 服务负责 SQLite、Keychain、文件系统和 GitHub
+Tauri command 是进程边界，Rust 服务负责 SQLite、Keychain、文件系统、GitHub 和可选的模型
 访问。原有普通 SQLite 保存非敏感元数据；GitHub token 只存 macOS Keychain。Web demo
 必须通过 `DemoAppService` 提供数据，不能在 View 内散布运行时分支。
 
@@ -27,6 +27,15 @@ ADR 0013 补齐原件导出、加密备份恢复、主密码修改和正式本�
 已有正式库在 GUI 启动时启动锁定宿主，持有根锁后清理登记残留；无库继续惰性初始化。
 清理失败保留账本并拒绝秘密读取，允许显式重试；不扫描用户文件、不自动解锁。
 
+ADR 0017 的工作区服务复用 GUI 状态和业务入口。二进制负责本机通道，库负责会话开关、
+工具参数和动作分派，凭据授权独立。备注按共享键检查原文，设置按操作者读到的快照检查。
+Antigravity 两端共用一个目标，停用的历史路径不授权清理。
+
+ADR 0018 的 DeepSeek 配置仅在桌面编辑。Rust 从普通设置加载非秘密 JSON，通过独立
+Keychain 适配器取得密钥。只允许固定官方接口的连接测试和显式草稿请求。生成和写入分开，
+同一批写入沿用事务化的备注服务。提示词预览由 GFM 语法树直接渲染为受限 JSX，
+保留原文复制、链接检查与图片阻断，避免在产物中引入通用 HTML 转换依赖。
+
 ## 依赖方向
 
 ```text
@@ -34,7 +43,7 @@ React View -> feature controller/reducer -> AppService port
                                            |-> TauriAppService -> Tauri commands
                                            `-> DemoAppService  -> deterministic fixtures
 
-Tauri commands -> domain service -> repository/adapter -> SQLite | Keychain | GitHub | FS
+Tauri commands -> domain service -> repository/adapter -> SQLite | Keychain | GitHub | DeepSeek | FS
 ```
 
 - View 可依赖 contracts、共享 UI primitives、i18n 和 design tokens。

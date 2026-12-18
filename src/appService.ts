@@ -5,6 +5,8 @@ import type {
   AppUpdateCheck,
   GitHubAccount,
   GitHubRepository,
+  SavedSettings,
+  SyncTarget,
   UiPlugin,
   UiRepository,
   UiSkill,
@@ -15,6 +17,8 @@ import { isRepositoryBackupEligible, repositoryBackupTargets } from "./repositor
 import { DemoPromptTransport } from "./demoPromptTransport";
 import { DemoCredentialTransport } from "./demoCredentialTransport";
 import type { CredentialTransport } from "./credentialTypes";
+import type { DeepSeekService } from "./deepseek";
+import type { WorkspaceSession } from "./workspaceAgent";
 import {
   initialGithubAccounts,
   initialGithubRepositories,
@@ -85,6 +89,8 @@ export type PromptTransport = Pick<
 
 export interface AppService {
   readonly runtime: "tauri" | "demo";
+  readonly workspaceSession?: WorkspaceSession;
+  readonly deepSeek?: DeepSeekService;
   readonly promptTransport: PromptTransport;
   readonly credentialTransport: CredentialTransport;
   bootstrap(): Promise<AppBootstrapSnapshot>;
@@ -97,7 +103,8 @@ export interface AppService {
     request: AddRepositoryRequest,
     current: WorkspaceSnapshot,
   ): Promise<RepositoryMutationResult>;
-  updateSettings(settings: UpdateSettingsRequest): Promise<AppSettings>;
+  readSettings?(): Promise<AppSettings>;
+  updateSettings(settings: UpdateSettingsRequest, expected: SavedSettings): Promise<AppSettings>;
   refreshGithubCatalog(
     accountId: string | undefined,
     current: GithubCatalogSnapshot,
@@ -127,14 +134,22 @@ type TauriTransport = Pick<
   | "getAppMetadata"
   | "checkAppUpdate"
   | "openBackupFolder"
->;
+> & Partial<Pick<typeof api, "workspaceSession"> & DeepSeekService>;
 
 export class TauriAppService implements AppService {
   readonly runtime = "tauri" as const;
+  readonly workspaceSession?: WorkspaceSession;
+  readonly deepSeek?: DeepSeekService;
   readonly promptTransport: PromptTransport = api;
   readonly credentialTransport: CredentialTransport = { request: api.credentialRequest, onBlur: api.onCredentialBlur };
 
-  constructor(private readonly transport: TauriTransport = api) {}
+  constructor(private readonly transport: TauriTransport = api) {
+    this.workspaceSession = transport.workspaceSession;
+    const { deepSeekSettings, deepSeekNotes, applyNoteChanges } = transport;
+    if (deepSeekSettings && deepSeekNotes && applyNoteChanges) {
+      this.deepSeek = { deepSeekSettings, deepSeekNotes, applyNoteChanges };
+    }
+  }
 
   async bootstrap(): Promise<AppBootstrapSnapshot> {
     const [
@@ -230,7 +245,11 @@ export class TauriAppService implements AppService {
     return { workspace: { repositories, skills, plugins, tasks }, repositoryId };
   }
 
-  async updateSettings(settings: UpdateSettingsRequest): Promise<AppSettings> {
+  readSettings() {
+    return this.transport.getSettings();
+  }
+
+  async updateSettings(settings: UpdateSettingsRequest, expected: SavedSettings): Promise<AppSettings> {
     const {
       backupRoot,
       skillLibraryRoot,
@@ -250,7 +269,7 @@ export class TauriAppService implements AppService {
       autoCheckInterval,
       autoCheckEnabled,
       autoBackupEnabled,
-    });
+    }, expected);
   }
 
   async refreshGithubCatalog(
@@ -496,7 +515,7 @@ export class DemoAppService implements AppService {
     });
   }
 
-  async updateSettings(settings: UpdateSettingsRequest): Promise<AppSettings> {
+  async updateSettings(settings: UpdateSettingsRequest, _expected?: SavedSettings): Promise<AppSettings> {
     const normalizedBackupRoot = normalizeDirectory(settings.backupRoot);
     const normalizedSkillLibraryRoot = normalizeDirectory(settings.skillLibraryRoot);
     this.settings = {
@@ -542,6 +561,15 @@ export class DemoAppService implements AppService {
 function demoTask(now: Date, task: Omit<UiTask, "id">): UiTask {
   return { id: `${task.kind.toLowerCase().replaceAll(" ", "-")}-${now.getTime()}`, ...task };
 }
+
+export const fallbackSyncTargets: SyncTarget[] = [
+  { id: "claude", label: "Claude Code", path: "~/.claude/skills", exists: false },
+  { id: "codex", label: "Codex", path: "~/.codex/skills", exists: false },
+  { id: "antigravity", label: "Antigravity App / IDE", path: "~/.gemini/config/skills", exists: false },
+  { id: "opencode", label: "OpenCode", path: "~/.config/opencode/skills", exists: false },
+  { id: "openclaw", label: "OpenClaw", path: "~/.openclaw/skills", exists: false },
+  { id: "hermes", label: "Hermes", path: "~/.hermes/skills", exists: false },
+];
 
 function demoSettings(): AppSettings {
   return {

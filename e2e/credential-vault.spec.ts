@@ -105,6 +105,8 @@ test("Demo 凭据可保存查找并重新验证，使用指令不含秘密，设
   await page.getByRole("dialog", { name: "关闭 Agent 访问" }).getByRole("button", { name: "确认", exact: true }).click();
   await expect(settings.getByRole("button", { name: "开启访问", exact: true })).toBeVisible();
 
+  await expect(settings.getByRole("button", { name: "恢复备份", exact: true })).toBeHidden();
+  await settings.getByText("密码、备份与访问码", { exact: true }).click();
   await settings.getByRole("button", { name: "恢复备份", exact: true }).click();
   const recovery = page.getByRole("dialog", { name: "从加密备份恢复" });
   await expect(recovery.getByRole("button", { name: "选择备份文件" })).toBeDisabled();

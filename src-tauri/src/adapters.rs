@@ -20,6 +20,33 @@ pub(super) trait CredentialStore: Send + Sync {
 
 pub(super) struct SystemKeychain;
 
+// A GitHub account may carry a database-derived token_key. It must never be
+// able to address the model credential, even after a malformed import.
+pub(super) trait ModelKeyStore {
+    fn read(&self) -> Result<Option<String>, ()>;
+    fn replace(&self, secret: Option<&str>) -> Result<(), ()>;
+}
+
+pub(super) struct DeepSeekKeychain;
+
+fn deepseek_entry() -> Result<keyring::Entry, ()> {
+    keyring::Entry::new("Skill Repo Tracker DeepSeek", "api-key").map_err(|_| ())
+}
+
+impl ModelKeyStore for DeepSeekKeychain {
+    fn read(&self) -> Result<Option<String>, ()> {
+        map_keyring_get(deepseek_entry()?.get_password()).map_err(|_| ())
+    }
+
+    fn replace(&self, secret: Option<&str>) -> Result<(), ()> {
+        let entry = deepseek_entry()?;
+        match secret {
+            Some(value) => entry.set_password(value).map_err(|_| ()),
+            None => map_keyring_delete(entry.delete_credential()).map_err(|_| ()),
+        }
+    }
+}
+
 fn map_keyring_get(result: keyring::Result<String>) -> Result<Option<String>, String> {
     match result {
         Ok(secret) => Ok(Some(secret)),
@@ -91,6 +118,26 @@ pub(super) type GithubHttpFuture<'a> =
     Pin<Box<dyn Future<Output = Result<GithubHttpResponse, String>> + Send + 'a>>;
 
 pub(super) struct ReqwestGithubHttpAdapter(reqwest::Client);
+
+// This transport accepts a JSON body, never a URL, headers, or a redirect.
+pub(super) async fn deepseek_post(
+    key: &str,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, reqwest::Error> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120))
+        .build()?
+        .post("https://api.deepseek.com/chat/completions")
+        .bearer_auth(key)
+        .json(body)
+        .send()
+        .await
+}
 
 const MAX_GITHUB_REDIRECTS: usize = 5;
 pub(super) const GITHUB_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -232,6 +279,10 @@ mod tests {
             "github-account-token:github:Alice"
         ));
         assert!(!keychain_account_allowed("unreviewed-token"));
+        assert!(!keychain_account_allowed("api-key"));
+        assert!(!github_request_allowed(
+            &"https://api.deepseek.com/chat/completions".parse().unwrap()
+        ));
     }
 
     #[test]

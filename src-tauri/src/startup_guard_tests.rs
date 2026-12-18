@@ -509,6 +509,7 @@ fn non_filesystem_settings_update_is_clamped_without_taking_the_filesystem_lock(
             auto_check_enabled: Some(true),
             auto_backup_enabled: Some(true),
         },
+        None,
         &database,
         &filesystem_lock,
     )
@@ -551,6 +552,7 @@ fn settings_update_rolls_back_all_database_fields_when_a_late_write_fails() {
             auto_check_enabled: Some(true),
             auto_backup_enabled: None,
         },
+        None,
         &database,
         &filesystem_lock,
     )
@@ -592,6 +594,7 @@ fn settings_update_cleans_new_roots_and_keeps_database_unchanged_when_later_vali
             auto_check_enabled: None,
             auto_backup_enabled: None,
         },
+        None,
         &database,
         &filesystem_lock,
     )
@@ -824,6 +827,7 @@ fn filesystem_root_settings_are_unchanged_while_a_backup_lock_is_held() {
             auto_check_enabled: None,
             auto_backup_enabled: None,
         },
+        None,
         &database,
         &contender,
     )

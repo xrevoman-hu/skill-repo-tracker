@@ -108,3 +108,27 @@ fn lease_capacity_is_forwarded_with_release_guidance_without_becoming_a_host_fai
         "credential_request_failed"
     );
 }
+
+#[test]
+fn workspace_handshake_and_discovery_never_publish_vault_tools() {
+    let mut p = Protocol::workspace();
+    let mut call = |request| {
+        p.handle(request, |_, _| {
+            panic!("workspace must not enter credential transport")
+        })
+    };
+    let init=call(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).unwrap();
+    assert_eq!(init["result"]["serverInfo"]["name"], "srt-workspace");
+    let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
+    assert_eq!(call(list.clone()).unwrap()["error"]["code"], -32002);
+    assert!(call(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
+    let tools = call(list).unwrap();
+    let names = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"srt_update_notes") && names.contains(&"srt_draft_notes"));
+    assert!(!names.iter().any(|n| n.starts_with("srt_credentials")));
+}

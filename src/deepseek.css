@@ -1,0 +1,213 @@
+.ds-dialog {
+  display: contents;
+}
+
+.note-editor .inline-action-row {
+  flex-wrap: wrap;
+}
+
+.note-editor .inline-action-row .button {
+  padding-inline: 8px;
+}
+
+.ds-hint {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pane-header .ds-title,
+.ds-row,
+.ds-selection,
+.ds-pages,
+.ds-check {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.ds-title .button {
+  padding: 0 8px;
+  min-height: 25px;
+}
+
+.ds-settings .settings-section-header {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.ds-settings .settings-note {
+  margin-top: 4px;
+}
+
+.ds-dialog .modal-backdrop {
+  z-index: 35;
+  overscroll-behavior: contain;
+}
+
+.ds-dialog .modal {
+  max-height: calc(100vh - 48px);
+}
+
+.ds-dialog .modal-body {
+  display: block;
+  overscroll-behavior: contain;
+}
+
+.ds-notes .modal {
+  width: min(740px, calc(100vw - 48px));
+}
+
+.ds-dialog .modal-footer {
+  gap: 8px;
+}
+
+.ds-form,
+.ds-workflow {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ds-form p,
+.ds-workflow p,
+.ds-form .ds-row,
+.ds-count,
+.ds-confirm {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ds-form .ds-row {
+  justify-content: space-between;
+}
+
+.ds-form .ds-row strong,
+.ds-item strong {
+  color: var(--text);
+}
+
+.ds-dialog .ds-check input {
+  margin: 0;
+  padding: 0;
+  width: 15px;
+  min-height: 15px;
+  accent-color: var(--blue);
+}
+
+label.ds-check {
+  cursor: pointer;
+}
+
+.ds-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(144px, 1fr));
+  gap: 12px;
+  align-items: center;
+}
+
+.ds-pair .ds-check {
+  justify-content: center;
+  padding-top: 22px;
+}
+
+.ds-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.ds-field select,
+.ds-dialog .ds-field input,
+.ds-item textarea {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+  background: var(--pane);
+  color: var(--text);
+}
+
+.ds-dialog input:focus-visible,
+.ds-dialog select:focus-visible,
+.ds-dialog textarea:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.ds-settings .ds-error,
+.ds-workflow .ds-error {
+  color: var(--red);
+  margin: 0;
+}
+
+.ds-settings .ds-status {
+  color: var(--green);
+  margin: 0;
+}
+
+.ds-count,
+.ds-confirm {
+  margin-right: auto;
+  color: var(--text);
+}
+
+.ds-policy {
+  display: grid;
+  gap: 4px;
+}
+
+.ds-list {
+  max-height: min(43vh, 420px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ds-list > p {
+  padding: 12px;
+}
+
+.ds-item {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+}
+
+.ds-item + .ds-item {
+  border-top: 1px solid var(--line-soft);
+}
+
+.ds-item.ds-conflict {
+  box-shadow: inset 3px 0 var(--red);
+}
+
+.ds-item:focus-within {
+  background: var(--pane-soft);
+}
+
+.ds-item span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ds-item p {
+  white-space: pre-wrap;
+}
+
+.ds-item textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.ds-pages {
+  justify-content: flex-end;
+}

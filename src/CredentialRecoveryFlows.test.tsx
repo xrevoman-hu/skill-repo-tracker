@@ -401,6 +401,9 @@ describe("maintenance embedded in credential settings", () => {
       return undefined;
     });
     render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    const maintenance = screen.getByText("Password, backups and access code");
+    expect(maintenance.closest("details")).not.toHaveAttribute("open");
+    await user.click(maintenance);
     await waitFor(() => expect(screen.getByRole("button", { name: "Create backup" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Create backup" }));
     await user.type(screen.getByLabelText("Master password", { exact: true }), master);

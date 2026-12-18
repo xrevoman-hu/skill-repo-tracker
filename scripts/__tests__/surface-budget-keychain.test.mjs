@@ -135,9 +135,32 @@ test("only the canonical adapters.rs Entry constructor seam may touch keyring", 
 test("the checked-in Keychain adapter matches the exact namespace contract", () => {
   assert.deepEqual(discoverKeychainSurface(repositoryRoot), [
     "service=Skill Repo Tracker Credential Access;account=vault:<id>",
+    "service=Skill Repo Tracker DeepSeek;account=api-key",
     "service=Skill Repo Tracker E0 Credential Access;account=vault:<id>",
     ...expected,
   ]);
+});
+
+test("DeepSeek Keychain cannot reuse the GitHub service or accept a dynamic account", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "srt-keychain-model-"));
+  try {
+    writeFixture(root);
+    const pathName = "src-tauri/src/adapters.rs";
+    const baseline = readFileSync(path.join(repositoryRoot, pathName), "utf8");
+    const file = path.join(root, pathName);
+    for (const mutation of [
+      baseline.replace("Skill Repo Tracker DeepSeek", "Skill Repo Tracker"),
+      baseline.replace('"api-key"', "runtime_value"),
+      baseline.replace('"api-key"', '"github-token"'),
+      baseline.replace("deepseek_entry()?", "other_entry()?"),
+    ]) {
+      assert.notEqual(mutation, baseline);
+      writeFileSync(file, mutation);
+      assert.throws(() => discoverKeychainSurface(root), /DeepSeek Keychain/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("credential Keychain background access cannot enable UI or bypass the serialized guard", () => {

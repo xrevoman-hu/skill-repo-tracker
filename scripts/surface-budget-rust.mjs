@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isRustProductionSourcePath } from "./source-classification.mjs";
 import { discoverDirBuilderPathSites } from "./surface-budget-rust-dir-builder.mjs";
+import { auditedDeepSeekPost } from "./deepseek-policy.mjs";
 import { credentialLocalTransport } from "./credential-runtime-policy.mjs";
 import { credentialClipboardSurface, credentialFocusHook, credentialHostSpawn, credentialParentWatcher, credentialSpawnMask } from "./credential-product-policy.mjs";
 import { credentialInspectorMask, credentialInspectorSpawn } from "./credential-file-inspect-policy.mjs";
@@ -417,7 +418,10 @@ function inventoryRusqlitePathCalls(relative, masked, functions, counts, sites) 
 
 function rustPathSites(relative, source, masked) {
   rejectRustForeignExecution(relative, masked);
-  rejectReqwestTransportBypass(relative, masked);
+  const transport = relative === "src-tauri/src/adapters.rs"
+    ? auditedDeepSeekPost(source, masked).masked
+    : masked;
+  rejectReqwestTransportBypass(relative, transport);
   if (/\bextern\s+crate\s+(?:dirs|libc|opener|tempfile|walkdir)\b/.test(masked)) {
     throw new Error(`${relative} must not alias governed filesystem or process crates`);
   }

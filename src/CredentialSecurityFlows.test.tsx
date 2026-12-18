@@ -220,6 +220,7 @@ describe("credential sharing settings", () => {
     render(<CredentialSettings transport={transport} language="en" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("credential service is unavailable");
     expect(screen.getByRole("button", { name: "Enable access" })).toBeDisabled();
+    fireEvent.click(screen.getByText("Password, backups and access code"));
     expect(screen.getByRole("button", { name: "Restore backup" })).toBeDisabled();
   });
 
@@ -231,6 +232,7 @@ describe("credential sharing settings", () => {
     await screen.findByText("Not created");
     await user.click(screen.getByRole("button", { name: "Open vault" }));
     expect(open).toHaveBeenCalledOnce();
+    await user.click(screen.getByText("Password, backups and access code"));
     expect(screen.getByRole("button", { name: "Change master password" })).toBeDisabled();
     expect(screen.getByText("Browser demo does not authorize access or use Keychain.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Restore backup" }));
@@ -292,6 +294,7 @@ describe("credential sharing settings", () => {
       return undefined;
     });
     render(<CredentialSettings transport={transport} language="zh" demo={false} onOpenVault={vi.fn()} copyText={vi.fn()} />);
+    await user.click(screen.getByText("密码、备份与访问码"));
     await waitFor(() => expect(screen.getByRole("button", { name: "重置访问码" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "重置访问码" }));
     await user.click(screen.getByRole("button", { name: "确认" }));

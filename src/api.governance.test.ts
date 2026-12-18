@@ -65,13 +65,14 @@ describe("governed Tauri API boundary", () => {
       autoCheckEnabled: true,
       autoBackupEnabled: false,
     };
+    const { skillsRoot: _alias, ...expected } = settings;
 
-    await api.updateSettings(settings);
+    await api.updateSettings(settings, expected);
     await api.checkRepositories(["repo-1"]);
     await api.backupRepositories("selected", ["repo-1"]);
     await api.retryTask("task-1");
 
-    expect(invoke).toHaveBeenNthCalledWith(1, "update_settings", { request: settings });
+    expect(invoke).toHaveBeenNthCalledWith(1, "update_settings", { request: settings, expected });
     expect(invoke).toHaveBeenNthCalledWith(2, "check_repositories", {
       request: { repoIds: ["repo-1"] },
     });

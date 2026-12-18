@@ -51,9 +51,16 @@ Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHu
 - 手动复制到不同工具目录后，更新和删除都容易乱。
 - 覆盖前没有备份，出了问题才发现没有可追溯记录。
 
-Skill Repo Tracker 的做法是：所有 Skill 先进入一个独立主库，再按你的选择发布到工具目录。主库默认在 `~/SkillRepoTracker/skills`，当前默认发布到 Claude Code 和 Codex。Gemini、OpenCode、OpenClaw、Hermes 可以手动勾选，但不会默认打开。
+Skill Repo Tracker 的做法是：所有 Skill 先进入一个独立主库，再按你的选择发布到工具目录。主库默认在 `~/SkillRepoTracker/skills`，当前默认发布到 Claude Code 和 Codex。Antigravity App / IDE、OpenCode、OpenClaw、Hermes 可以手动勾选，但不会默认打开。
 
-应用版本：`v1.4.2`，适用于 Apple Silicon、macOS 12+。
+当前源码为 `v1.5.0` 候选版，适用于 Apple Silicon、macOS 12+。上方下载入口为已发布的 v1.4.2。
+
+### 1.5.0 候选版
+
+- GitHub 和仓库共用备注，先写后追踪也会保留。在这两页与技能页的详情中用「AI 备注」单独起草或重写。页头批量操作只补空白，每次最多 20 项，预览后保存。
+- 在设置 → AI 备注中配置 DeepSeek 官方 API 和写作提示词。默认 Flash，思考开启、等级高。密钥在系统钥匙串，模型和写作偏好保存在本机 SQLite。只有主动测试或生成时才调用，可能产生费用。
+- 需要 Agent 直接处理工作区时，在设置中允许本次访问。凭据授权独立。见[工作区指南](docs/workspace-agent.md)、[产品需求与验收条件](docs/PRD/产品需求.md)和[版本说明](docs/releases/v1.5.0.md)。
+- Antigravity App 和 IDE 共用一个目标。原 Gemini 选项已移除，旧副本保留。升级后请按需勾选并保存新目标。
 
 ### v1.4.0：本地凭据库
 
@@ -128,7 +135,7 @@ macOS `rc.4` 凭据 GUI 已完成本轮候选验收；Agent 的读取、文件�
 - 默认同步备份：`~/SkillRepoTracker/sync-backups`
 - 默认源码备份：`~/SkillRepoBackups`
 - 默认同步目标：`~/.claude/skills`、`~/.codex/skills`
-- 可选同步目标：`~/.gemini/skills`、`~/.config/opencode/skills`、`~/.openclaw/skills`、`~/.hermes/skills`
+- 可选同步目标：`~/.gemini/config/skills`、`~/.config/opencode/skills`、`~/.openclaw/skills`、`~/.hermes/skills`
 - SQLite 数据库：macOS 应用数据目录下的 `skill-repo-tracker.sqlite`
 - 提示词正文：保存在同一 SQLite 中，每篇最多 5 MiB（`5,242,880` UTF-8 bytes）
 - GitHub token：macOS Keychain
@@ -221,9 +228,11 @@ MIT © 2026 xrevoman-hu
 
 Skill Repo Tracker is a local-first macOS app for people who install, update, and publish AI Skills across multiple tools.
 
-Instead of treating Claude Code, Codex, Gemini, OpenCode, OpenClaw, or Hermes folders as the source of truth, the app keeps one independent Skill library at `~/SkillRepoTracker/skills`. Skills are installed there first, then copied to selected tool directories.
+Instead of treating Claude Code, Codex, Antigravity App / IDE, OpenCode, OpenClaw, or Hermes folders as the source of truth, the app keeps one independent Skill library at `~/SkillRepoTracker/skills`. Skills are installed there first, then copied to selected tool directories.
 
-Application version: `v1.4.2` for Apple Silicon, macOS 12+.
+The source tree targets the `v1.5.0` candidate for Apple Silicon, macOS 12+. The published download above remains v1.4.2.
+
+In 1.5.0, configure DeepSeek Flash and a writing prompt in Settings to review Chinese drafts. Single-item actions can rewrite a note. Batches skip existing notes and send at most 20 items per request. The key stays in Keychain. Enable [workspace MCP](docs/workspace-agent.md) separately for each desktop session. Credential sharing remains independent.
 
 ### v1.4.0: local credential vault
 
@@ -261,7 +270,7 @@ GitHub tokens stay in Keychain. In v1.4.0, vault records and attachments use a s
 - Keep the compatible v1 JSON migration by default, or opt into a v2 `.srtmigration` package that also carries prompts and tags with preflight conflict handling. App-managed GitHub tokens are excluded; prompt bodies are exported verbatim and in plaintext, including any secrets the user pasted into them, so the app warns and asks for confirmation first.
 - Install and update Skills without silently overwriting local edits.
 - Publish the same Skill library to Claude Code and Codex by default.
-- Optionally publish to Gemini, OpenCode, OpenClaw, and Hermes.
+- Optionally publish to Antigravity App / IDE, OpenCode, OpenClaw, and Hermes.
 - Back up published copies before replacing or removing them.
 - Store GitHub tokens in macOS Keychain instead of SQLite or logs.
 

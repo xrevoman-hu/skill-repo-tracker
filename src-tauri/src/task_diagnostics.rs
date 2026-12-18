@@ -121,3 +121,26 @@ pub(super) async fn run_skill_action(
     }
     Ok(response)
 }
+
+pub(super) fn cancel_waiting_task(db: &Connection, task_id: &str) -> Result<Vec<UiTask>, AppError> {
+    let tx = db.unchecked_transaction()?;
+    let now = crate::utc_now();
+    if tx.execute(
+        "UPDATE backup_jobs SET status='interrupted', summary='cancelled by user',
+             completed_at=?2, retryable=0 WHERE id=?1 AND status='waiting-user'",
+        params![task_id, now],
+    )? != 1
+        || tx.execute(
+            "UPDATE skill_update_conflicts SET status='stale', verification_state='stale',
+             updated_at=?2, resolved_at=?2 WHERE task_id=?1 AND status='pending'",
+            params![task_id, now],
+        )? != 1
+    {
+        return Err(AppError::new(
+            "task_not_cancellable",
+            "只能取消等待确认的技能更新冲突。",
+        ));
+    }
+    tx.commit()?;
+    load_ui_tasks(db)
+}

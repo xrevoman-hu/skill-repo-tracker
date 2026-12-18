@@ -56,7 +56,9 @@ describe("complete public Tauri API wire contract", () => {
 
   it("maps every public capability to its exact command and request envelope", async () => {
     const { api } = await import("./api");
-    const noteRequest = { target: "repository", id: "repo-1", note: "kept" };
+    const identity = { target: "repository" as const, id: "repo-1" };
+    const changes = [{ ...identity, expectedNote: "", note: "draft" }];
+    const noteRequest = { expectedNote: "", target: "repository", id: "repo-1", note: "kept" };
     const settings = {
       backupRoot: "/backups",
       skillLibraryRoot: "/skills",
@@ -67,6 +69,7 @@ describe("complete public Tauri API wire contract", () => {
       autoCheckEnabled: true,
       autoBackupEnabled: false,
     };
+    const { skillsRoot: _alias, ...expected } = settings;
     const promptList = {
       page: 1,
       pageSize: 30 as const,
@@ -97,6 +100,8 @@ describe("complete public Tauri API wire contract", () => {
       name: string;
       args?: Record<string, unknown>;
     }> = [
+      { call: () => api.workspaceSession({ action: "status" }), name: "agent_session", args: { action: "status" } },
+      { call: () => api.workspaceSession({ action: "guide", client: "codex" }), name: "agent_session", args: { action: "guide", client: "codex" } },
       { call: () => api.listRepositories(), name: "list_repositories" },
       { call: () => api.listSkills(), name: "list_skills" },
       { call: () => api.listPlugins(), name: "list_plugins" },
@@ -111,7 +116,7 @@ describe("complete public Tauri API wire contract", () => {
       { call: () => api.getSettings(), name: "get_settings" },
       { call: () => api.pickDirectory("/tmp"), name: "pick_directory", args: { defaultPath: "/tmp" } },
       { call: () => api.validateDirectory("backup", "/tmp"), name: "validate_directory", args: { request: { kind: "backup", path: "/tmp" } } },
-      { call: () => api.updateSettings(settings), name: "update_settings", args: { request: settings } },
+      { call: () => api.updateSettings(settings, expected), name: "update_settings", args: { request: settings, expected } },
       { call: () => api.addRepository({ url: "https://github.com/acme/demo", refName: "main" }), name: "add_repository", args: { request: { url: "https://github.com/acme/demo", refName: "main" } } },
       { call: () => api.addLocalRepository("/tmp/repo"), name: "add_local_repository", args: { request: { path: "/tmp/repo" } } },
       { call: () => api.checkRepositories(["repo-1"]), name: "check_repositories", args: { request: { repoIds: ["repo-1"] } } },
@@ -125,7 +130,10 @@ describe("complete public Tauri API wire contract", () => {
       { call: () => api.openSkillFolder("skill-1"), name: "open_skill_folder", args: { request: { skillId: "skill-1" } } },
       { call: () => api.deleteSkill("skill-1"), name: "delete_skill", args: { request: { skillId: "skill-1", mode: "backup_then_remove" } } },
       { call: () => api.restoreSkill("skill-1"), name: "restore_skill", args: { request: { skillId: "skill-1" } } },
-      { call: () => api.syncInstalledSkills(), name: "sync_installed_skills" },
+      { call: () => api.deepSeekSettings({ action: "get" }), name: "deepseek_settings", args: { request: { action: "get" } } },
+      { call: () => api.deepSeekNotes([identity], "single"), name: "deepseek_notes", args: { request: { items: [identity], mode: "single" } } },
+      { call: () => api.applyNoteChanges(changes, "batch"), name: "apply_note_changes", args: { request: { changes, mode: "batch" } } },
+      { call: () => api.syncInstalledSkills(expected), name: "sync_installed_skills", args: { expected } },
       { call: () => api.updateSkillSyncTargets("skill-1", "custom", ["codex"]), name: "update_skill_sync_targets", args: { request: { skillId: "skill-1", mode: "custom", targets: ["codex"] } } },
       { call: () => api.retryTask("task-1"), name: "retry_task", args: { request: { taskId: "task-1" } } },
       { call: () => api.cancelTask("task-1"), name: "cancel_task", args: { request: { taskId: "task-1" } } },

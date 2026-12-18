@@ -378,12 +378,7 @@ fn migrates_legacy_auto_sync_targets_to_claude_and_codex() {
     migrate(&conn).unwrap();
     fs::create_dir_all(home.path().join(".gemini").join("skills")).unwrap();
     fs::create_dir_all(home.path().join(".hermes").join("skills")).unwrap();
-    set_setting(
-        &conn,
-        "default_sync_targets",
-        serialize_sync_targets(&["gemini".to_string(), "hermes".to_string()]),
-    )
-    .unwrap();
+    set_setting(&conn, "default_sync_targets", r#"["gemini","hermes"]"#).unwrap();
 
     migrate_default_sync_targets(&conn, home.path()).unwrap();
 
@@ -403,19 +398,164 @@ fn preserves_explicit_sync_targets_during_v111_migration() {
     let conn = Connection::open_in_memory().unwrap();
     migrate(&conn).unwrap();
     fs::create_dir_all(home.path().join(".gemini").join("skills")).unwrap();
-    set_setting(
-        &conn,
-        "default_sync_targets",
-        serialize_sync_targets(&["claude".to_string(), "gemini".to_string()]),
-    )
-    .unwrap();
+    set_setting(&conn, "default_sync_targets", r#"["claude","gemini"]"#).unwrap();
 
     migrate_default_sync_targets(&conn, home.path()).unwrap();
 
     assert_eq!(
         sync_targets_from_db(&conn).unwrap(),
-        vec!["claude".to_string(), "gemini".to_string()]
+        vec!["claude".to_string()]
     );
+    assert_eq!(
+        get_setting(&conn, "default_sync_targets")
+            .unwrap()
+            .as_deref(),
+        Some(r#"["claude","gemini"]"#)
+    );
+}
+
+#[test]
+fn retired_gemini_never_enables_a_replacement_or_becomes_an_empty_write() {
+    let home = tempfile::tempdir().unwrap();
+    let conn = Connection::open_in_memory().unwrap();
+    migrate(&conn).unwrap();
+    set_setting(&conn, "default_sync_targets", r#"["gemini"]"#).unwrap();
+    migrate_default_sync_targets(&conn, home.path()).unwrap();
+    assert!(sync_targets_from_db(&conn).unwrap().is_empty());
+    assert!(sync_target_spec(home.path(), "gemini").is_none());
+    assert!(validate_sync_targets(&["gemini".into()]).is_err());
+    assert!(validate_sync_targets(&["codex".into(), "unknown".into()]).is_err());
+    assert!(validate_sync_targets(&[]).is_ok());
+    assert!(validate_sync_targets(&["antigravity".into()]).is_ok());
+    assert_eq!(default_sync_target_ids(), ["claude", "codex"]);
+}
+
+#[test]
+fn antigravity_publishes_one_shared_copy_without_adopting_or_removing_gemini() {
+    let home = tempfile::tempdir().unwrap();
+    let conn = Connection::open_in_memory().unwrap();
+    migrate(&conn).unwrap();
+    let registry = TempArtifactRegistry::open(&home.path().join("registry.sqlite")).unwrap();
+    let repo = save_repository_with_account(
+        &conn,
+        &remote_for_skill_sync_status(),
+        &sync_status_scan("v1", "hash"),
+        None,
+        "",
+    )
+    .unwrap();
+    let id = skill_id(&repo, "skills/demo-skill");
+    let library = home.path().join("library/demo-skill");
+    let old_root = home.path().join(".gemini/skills");
+    let old = old_root.join("demo-skill");
+    let shared = home.path().join(".gemini/config/skills");
+    fs::create_dir_all(&library).unwrap();
+    fs::create_dir_all(&old).unwrap();
+    fs::write(library.join("SKILL.md"), "new").unwrap();
+    fs::write(old.join("SKILL.md"), "legacy").unwrap();
+    upsert_sync_record(&conn, &id, "gemini", &old_root, &old, "old").unwrap();
+    conn.execute(
+        r#"UPDATE skills SET installed = 1, install_path = ?2,
+           sync_targets_mode = 'custom', sync_targets = '["gemini"]' WHERE id = ?1"#,
+        params![id, path_string(&library)],
+    )
+    .unwrap();
+    let mut skill = load_skill_record(&conn, &id).unwrap().unwrap();
+    let settings = settings_from_db(&conn, false).unwrap();
+    assert!(skill.sync_targets.is_empty());
+    assert!(published_target_ids(&conn, &id).unwrap().is_empty());
+    let skipped = remove_all_sync_targets_for_skill(&conn, &settings, &skill);
+    assert_eq!(skipped.skipped_count, 1);
+    let targets = sync_target_info(home.path());
+    assert!(!targets.iter().any(|target| target.id == "gemini"));
+    let target = targets.iter().find(|t| t.id == "antigravity").unwrap();
+    assert_eq!(target.label, "Antigravity App / IDE");
+    assert_eq!(target.path, path_string(&shared));
+    assert!(!target.exists);
+    let cleanup = temp_artifact_cleanup_roots(&conn, home.path()).unwrap();
+    assert!(cleanup.contains(&shared));
+    assert!(!cleanup.contains(&old_root));
+    skill.sync_targets = vec!["antigravity".into(), "gemini".into(), "antigravity".into()];
+    let report =
+        reconcile_skill_sync_at_home(&conn, &settings, &skill, &registry, home.path(), &library);
+    assert_eq!(report.failure_count, 0, "{:?}", report.log);
+    assert_eq!(report.success_count, 1);
+    assert_eq!(published_target_ids(&conn, &id).unwrap(), ["antigravity"]);
+    assert_eq!(
+        fs::read_to_string(shared.join("demo-skill/SKILL.md")).unwrap(),
+        "new"
+    );
+    assert_eq!(fs::read_to_string(old.join("SKILL.md")).unwrap(), "legacy");
+    let records: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM skill_sync_records WHERE skill_id = ?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(records, 2);
+    let mut settings = settings;
+    settings.available_sync_targets = sync_target_info(home.path());
+    let mut record = sync_records_for_skill(&conn, &id).unwrap().remove(0);
+    assert_eq!(
+        checked_sync_destination(
+            "antigravity",
+            &shared,
+            &skill.name,
+            std::slice::from_ref(&record)
+        )
+        .unwrap(),
+        shared.join(&skill.name)
+    );
+    record.skill_path = path_string(&old);
+    assert_eq!(
+        remove_sync_copy(&conn, &settings, &skill, &record)
+            .unwrap_err()
+            .code,
+        "sync_target_conflict"
+    );
+    fs::rename(shared.join(&skill.name), shared.join("moved")).unwrap();
+    let removed = remove_all_sync_targets_for_skill(&conn, &settings, &skill);
+    assert_eq!(removed.success_count, 1);
+    assert!(published_target_ids(&conn, &id).unwrap().is_empty());
+    assert_eq!(fs::read_to_string(old.join("SKILL.md")).unwrap(), "legacy");
+}
+
+#[cfg(unix)]
+#[test]
+fn antigravity_rejects_unknown_copies_and_symlinked_ancestors() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().unwrap();
+    let conn = Connection::open_in_memory().unwrap();
+    migrate(&conn).unwrap();
+    let shared = home.path().join(".gemini/config/skills");
+    let existing = shared.join("demo-skill");
+    fs::create_dir_all(&existing).unwrap();
+    fs::write(existing.join("SKILL.md"), "manual").unwrap();
+    assert_eq!(
+        checked_sync_destination("antigravity", &shared, "demo-skill", &[])
+            .unwrap_err()
+            .code,
+        "sync_target_conflict"
+    );
+    assert!(checked_sync_destination("antigravity", &shared, "../escape", &[]).is_err());
+    assert_eq!(
+        fs::read_to_string(existing.join("SKILL.md")).unwrap(),
+        "manual"
+    );
+    let config = home.path().join(".gemini/config");
+    fs::rename(&config, home.path().join("saved-config")).unwrap();
+    symlink(home.path().join(".gemini"), &config).unwrap();
+    assert_eq!(
+        checked_sync_destination("antigravity", &shared, "demo-skill", &[])
+            .unwrap_err()
+            .code,
+        "sync_target_conflict"
+    );
+    assert!(!temp_artifact_cleanup_roots(&conn, home.path())
+        .unwrap()
+        .contains(&shared));
 }
 
 fn repo_record_with_source(source_type: &str) -> RepoRecord {
@@ -1877,7 +2017,7 @@ fn moves_deleted_skill_to_app_data_backup() {
 
 #[test]
 fn resolves_inherited_and_custom_sync_targets() {
-    let defaults = vec!["codex".to_string(), "gemini".to_string()];
+    let defaults = vec!["codex".to_string(), "antigravity".to_string()];
     let custom = vec!["claude".to_string(), "unknown".to_string()];
 
     assert_eq!(
@@ -2593,6 +2733,244 @@ fn github_catalog_and_tracked_repository_share_note() {
         ""
     );
     assert_eq!(load_ui_repositories(&conn).unwrap()[0].note, "");
+    conn.execute("DROP TABLE user_notes", []).unwrap();
+    assert_eq!(
+        load_ui_github_repositories(&conn, Some(&account.id))
+            .unwrap_err()
+            .code,
+        "sqlite_error"
+    );
+}
+
+struct NoteFixture;
+
+impl adapters::CredentialStore for NoteFixture {
+    fn get(&self, _service: &str, _key: &str) -> Result<Option<String>, String> {
+        Ok(Some("synthetic".into()))
+    }
+
+    fn set(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        panic!("tracking should not save credentials")
+    }
+
+    fn delete(&self, _: &str, _: &str) -> Result<(), String> {
+        panic!("tracking should not delete credentials")
+    }
+}
+
+impl adapters::GithubHttpAdapter for NoteFixture {
+    fn execute(&self, request: reqwest::Request) -> adapters::GithubHttpFuture<'_> {
+        let repo = serde_json::json!({
+            "id": 42, "owner": {"login": "octocat"}, "name": "Hello-World",
+            "full_name": "octocat/Hello-World", "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World", "description": "GitHub description"
+        });
+        let body = match request.url().path().to_ascii_lowercase().as_str() {
+            "/user/repos" => serde_json::to_vec(&[repo]).unwrap(),
+            "/user/starred" => b"[]".to_vec(),
+            "/repos/octocat/hello-world" => serde_json::to_vec(&repo).unwrap(),
+            "/repos/octocat/hello-world/readme" => {
+                br#"{"path":"README.md","content":"UkVBRE1F"}"#.to_vec()
+            }
+            path if path.starts_with("/repos/octocat/hello-world/commits/") => {
+                br#"{"sha":"bf4e9ac4d4428bda261afcfe981871ceb92d94e6"}"#.to_vec()
+            }
+            path if path.starts_with("/repos/octocat/hello-world/zipball/") => {
+                zip_with_file("repo/README.md", b"README")
+            }
+            path => panic!("unexpected GitHub request: {path}"),
+        };
+        Box::pin(async move {
+            Ok(adapters::GithubHttpResponse {
+                status: 200,
+                headers: reqwest::header::HeaderMap::new(),
+                body: Ok(body),
+            })
+        })
+    }
+}
+
+#[test]
+fn github_and_repository_commands_preserve_one_note_across_tracking_refresh_and_retry() {
+    use tauri::async_runtime::block_on;
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let state = AppState::new_with_adapters(
+        sandbox.path().join("data"),
+        AppAdapters {
+            credentials: Arc::new(NoteFixture),
+            github: Arc::new(NoteFixture),
+            filesystem: Arc::new(adapters::SystemFilesystem),
+        },
+    )
+    .unwrap();
+    let account_id = "github:octocat";
+    upsert_github_account(
+        &state.db.lock().unwrap(),
+        &GithubAccountRecord {
+            id: account_id.into(),
+            login: "octocat".into(),
+            display_name: "Octocat".into(),
+            avatar_url: None,
+            token_key: github_account_token_key(account_id),
+            status: "verified".into(),
+            scopes: "repo".into(),
+            last_verified: Some(utc_now()),
+            is_default: true,
+        },
+    )
+    .unwrap();
+    let app = tauri::test::mock_builder()
+        .manage(state)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let state = app.state::<AppState>();
+    let refresh = || {
+        block_on(refresh_github_repositories(
+            GithubCatalogRequest {
+                account_id: Some(account_id.into()),
+            },
+            app.state(),
+        ))
+        .unwrap()
+        .data
+        .unwrap()
+        .pop()
+        .unwrap()
+    };
+    let write_github = |before: &str, after: &str| {
+        update_item_note(
+            UpdateNoteRequest {
+                target: "githubRepository".into(),
+                id: None,
+                account_id: Some(account_id.into()),
+                full_name: Some("OCTOCAT/hello-world".into()),
+                expected_note: before.into(),
+                note: after.into(),
+            },
+            app.state(),
+        )
+    };
+    let add = |branch: &str, note: &str| {
+        block_on(add_repository(
+            AddRepositoryRequest {
+                url: "https://github.com/OCTOCAT/hello-world.git".into(),
+                ref_name: branch.into(),
+                note: Some(note.into()),
+            },
+            app.state(),
+        ))
+        .unwrap()
+    };
+    let initial = "整理示例项目。 #示例";
+    let edited = "演示如何追踪仓库。 #GitHub";
+    let final_note = "演示多分支追踪。 #仓库 #分支";
+    assert!(refresh().tracked_repo_id.is_none());
+    assert_eq!(
+        write_github("", initial).data.unwrap().entity_key,
+        "github:octocat/hello-world"
+    );
+    let tracked = block_on(add_repository_from_github(
+        AddRepositoryFromGithubRequest {
+            account_id: account_id.into(),
+            owner: "octocat".into(),
+            repo: "Hello-World".into(),
+            ref_name: Some("main".into()),
+        },
+        app.state(),
+    ))
+    .unwrap()
+    .data
+    .unwrap()
+    .pop()
+    .unwrap();
+    assert_eq!(tracked.note, initial);
+    let catalog = refresh();
+    assert_eq!(catalog.tracked_repo_id.as_ref(), Some(&tracked.id));
+    assert_eq!(catalog.note, initial);
+
+    assert!(write_github(initial, edited).ok);
+    assert_eq!(list_repositories(app.state()).data.unwrap()[0].note, edited);
+    assert!(
+        update_item_note(
+            UpdateNoteRequest {
+                target: "repository".into(),
+                id: Some(tracked.id),
+                account_id: None,
+                full_name: None,
+                expected_note: edited.into(),
+                note: final_note.into(),
+            },
+            app.state()
+        )
+        .ok
+    );
+    assert_eq!(
+        write_github(edited, initial).error.unwrap().code,
+        "note_conflict"
+    );
+    assert_eq!(refresh().note, final_note);
+    for note in ["", "   ", "添加时的输入不能覆盖已有备注"] {
+        let repos = add("release", note).data.unwrap();
+        assert_eq!(repos.len(), 2);
+        assert!(repos.iter().all(|repo| repo.note == final_note));
+    }
+    assert_eq!(refresh().note, final_note);
+    let task_id = {
+        let db = state.db.lock().unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM user_notes WHERE scope='repository'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        let (id, payload): (String, String) = db
+            .query_row(
+                "SELECT id, retry_payload FROM backup_jobs WHERE retry_action = ?1 LIMIT 1",
+                [RETRY_ADD_REPOSITORY],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert!(legacy.get("note").is_none());
+        legacy["note"] = serde_json::json!(initial);
+        db.execute(
+            "UPDATE backup_jobs SET status='failed', retry_payload=?1 WHERE id=?2",
+            params![legacy.to_string(), id],
+        )
+        .unwrap();
+        id
+    };
+    assert!(write_github(final_note, "").ok);
+    assert!(
+        block_on(retry_task(TaskRequest { task_id }, app.state()))
+            .unwrap()
+            .ok
+    );
+    assert_eq!(refresh().note, "");
+    assert!(add("main", "   ")
+        .data
+        .unwrap()
+        .iter()
+        .all(|repo| repo.note.is_empty()));
+    assert!(add("main", initial).ok);
+    assert_eq!(refresh().note, initial);
+
+    state
+        .db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_scan BEFORE INSERT ON backup_jobs
+         BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
+        )
+        .unwrap();
+    assert!(write_github(initial, "").ok);
+    assert_eq!(add("rejected", edited).error.unwrap().code, "sqlite_error");
+    assert_eq!(list_repositories(app.state()).data.unwrap().len(), 2);
+    assert_eq!(refresh().note, "");
 }
 
 #[test]
@@ -3755,6 +4133,19 @@ fn keychain_missing_auth_is_not_reported_as_unconfigured() {
     assert_eq!(error.details.as_deref(), Some("auth=keychain_missing"));
 }
 
+fn settings_snapshot_for_test(settings: &AppSettings) -> SavedSettings {
+    serde_json::from_value(serde_json::json!({
+        "backupRoot": settings.backup_root,
+        "skillLibraryRoot": settings.skill_library_root,
+        "defaultSyncTargets": settings.default_sync_targets,
+        "syncBackupKeep": settings.sync_backup_keep,
+        "autoCheckInterval": settings.auto_check_interval,
+        "autoCheckEnabled": settings.auto_check_enabled,
+        "autoBackupEnabled": settings.auto_backup_enabled
+    }))
+    .unwrap()
+}
+
 #[test]
 fn tauri_state_commands_use_injected_resources_without_external_side_effects() {
     struct MemoryCredentials;
@@ -3804,6 +4195,7 @@ fn tauri_state_commands_use_injected_resources_without_external_side_effects() {
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
 
+    let initial = get_settings(app.state()).data.unwrap();
     let updated = update_settings(
         UpdateSettingsRequest {
             backup_root: None,
@@ -3815,6 +4207,7 @@ fn tauri_state_commands_use_injected_resources_without_external_side_effects() {
             auto_check_enabled: Some(true),
             auto_backup_enabled: Some(true),
         },
+        settings_snapshot_for_test(&initial),
         app.state(),
     );
     assert!(updated.ok);
@@ -3822,6 +4215,33 @@ fn tauri_state_commands_use_injected_resources_without_external_side_effects() {
     assert_eq!(settings.auto_check_interval, 15);
     assert!(settings.auto_check_enabled);
     assert!(settings.auto_backup_enabled);
+
+    // An approved Agent update lands after the GUI last displayed its defaults.
+    let changed = save_settings(
+        serde_json::from_value(serde_json::json!({"defaultSyncTargets": ["antigravity"]})).unwrap(),
+        None,
+        app.state(),
+    )
+    .data
+    .unwrap();
+    let blocked = update_settings(
+        serde_json::from_value(serde_json::json!({
+            "defaultSyncTargets": settings.default_sync_targets,
+            "backupRoot": path_string(&missing_backup_root)
+        }))
+        .unwrap(),
+        settings_snapshot_for_test(&settings),
+        app.state(),
+    );
+    assert_eq!(blocked.error.unwrap().code, "settings_conflict");
+    assert!(!missing_backup_root.exists());
+    let stale = sync_installed_skills(settings_snapshot_for_test(&settings), app.state());
+    assert_eq!(stale.error.unwrap().code, "settings_conflict");
+    assert_eq!(
+        get_settings(app.state()).data.unwrap().default_sync_targets,
+        ["antigravity"]
+    );
+    assert!(sync_installed_skills(settings_snapshot_for_test(&changed), app.state()).ok);
 
     let cleared = clear_github_token(app.state());
     assert!(cleared.ok);

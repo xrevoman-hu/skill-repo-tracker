@@ -43,7 +43,6 @@ export function createJsxBindingPolicy(path, sourceFile, resolveDeclaration, sou
     if (!declaration || declaration.importClause?.isTypeOnly || binding.isTypeOnly) return false;
     const module = declaration.moduleSpecifier.text;
     const exported = ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name)?.text;
-    if (module === "react-markdown") return exported === "default";
     if (module === "lucide-react") return LUCIDE_COMPONENTS.has(exported);
     if (!module.startsWith(".")) return false;
     const stem = posix.normalize(posix.join(posix.dirname(path), module));

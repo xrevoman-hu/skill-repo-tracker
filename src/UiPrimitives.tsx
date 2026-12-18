@@ -152,6 +152,7 @@ export function Modal({ title, children, footer, onClose, closeLabel = "Close" }
     initialFocus?.focus();
 
     function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onCloseRef.current();
@@ -164,7 +165,11 @@ export function Modal({ title, children, footer, onClose, closeLabel = "Close" }
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      // A pending operation may disable or replace the previously focused control.
+      if (!focusable.some((control) => control === document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {

@@ -18,7 +18,7 @@ pub(super) struct CredentialMutationLock {
 }
 
 #[derive(Debug)]
-struct CredentialMutationGuard {
+pub(super) struct CredentialMutationGuard {
     file: File,
 }
 impl CredentialMutationLock {
@@ -29,7 +29,7 @@ impl CredentialMutationLock {
         })
     }
 
-    fn acquire(&self) -> io::Result<CredentialMutationGuard> {
+    pub(super) fn acquire(&self) -> io::Result<CredentialMutationGuard> {
         let mut options = OpenOptions::new();
         options.create(true).truncate(false).read(true).write(true);
         #[cfg(unix)]

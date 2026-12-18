@@ -1,3 +1,4 @@
+mod agent_bridge;
 mod credential_auth;
 mod credential_backup;
 mod credential_file_inspect;
@@ -20,5 +21,5 @@ fn main() {
         }
         return;
     }
-    skill_repo_tracker_lib::run();
+    skill_repo_tracker_lib::run(agent_bridge::start);
 }

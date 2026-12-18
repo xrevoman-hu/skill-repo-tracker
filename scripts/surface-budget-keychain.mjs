@@ -257,8 +257,19 @@ function assertCanonicalAdapters(structural, literal) {
     }
   }
 
+  const modelEntry = /\bdeepseek_entry\b/.test(structural);
+  if (modelEntry) {
+    const fixed = 'keyring::Entry::new("Skill Repo Tracker DeepSeek", "api-key")';
+    const body = singleFunctionBody(structural, literal, "deepseek_entry");
+    if (!literal.includes(fixed) ||
+        body !== fixed.replace(/\s+/g, "") + ".map_err(|_|())" ||
+        (structural.match(/\bdeepseek_entry\b/g) ?? []).length !== 3 ||
+        !/\bimpl\s+ModelKeyStore\s+for\s+DeepSeekKeychain\s*\{/.test(structural)) {
+      throw new Error("DeepSeek Keychain must use the isolated fixed account");
+    }
+  }
   const constructors = [...structural.matchAll(/\bkeyring\s*::\s*Entry\s*::\s*new\s*\(/g)];
-  if (constructors.length !== 1) {
+  if (constructors.length !== (modelEntry ? 2 : 1)) {
     throw new Error(
       `expected exactly one canonical Keychain Entry seam; found ${constructors.length}`,
     );
@@ -293,6 +304,7 @@ function assertCanonicalAdapters(structural, literal) {
   if (implementation !== expectedImplementation) {
     throw new Error("canonical Keychain CredentialStore adapter contract changed");
   }
+  return modelEntry ? ["service=Skill Repo Tracker DeepSeek;account=api-key"] : [];
 }
 
 function assertCredentialAccessStore(structural, literal) {
@@ -455,6 +467,6 @@ export function discoverKeychainSurface(root) {
   }
   if (!/\bkeyring\s*::/.test(adapterViews.structural)) return credentialSurface;
   assertCanonicalLib(libViews.structural, libViews.literal);
-  assertCanonicalAdapters(adapterViews.structural, adapterViews.literal);
-  return [...KEYCHAIN_SURFACE, ...credentialSurface].sort();
+  const modelSurface = assertCanonicalAdapters(adapterViews.structural, adapterViews.literal);
+  return [...KEYCHAIN_SURFACE, ...credentialSurface, ...modelSurface].sort();
 }

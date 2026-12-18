@@ -2107,6 +2107,39 @@ describe("PromptsView", () => {
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(content));
   });
 
+  it("keeps reference links, headings, code and nested notes in the safe preview", async () => {
+    const content = [
+      ...Array.from({ length: 6 }, (_, i) => "#".repeat(i + 1) + " Part " + (i + 1)),
+      "", "> **Quoted** and *emphasized*  ", "> Next line", "",
+      "3. Run `action`", "4. [Docs][ref] and [blocked][unsafe]", "",
+      "---", "", "```html", "<img src=x>", "```", "",
+      "![preview][ref] then [^first] and [^first].", "",
+      "[ref]: https://example.com/reference", "[ref]: https://example.com/duplicate",
+      "[unsafe]: javascript:alert(1)", "",
+      "[^first]: Footnote [^second]", "[^second]: Further explanation.", "",
+      "[^unused]: Unused footnote.",
+    ].join("\n");
+    const client = api({ getPrompt: vi.fn().mockResolvedValue({ ...details["prompt-one"], content }) });
+    const openExternal = vi.fn();
+    render(<PromptsView api={client} language="en" openExternal={openExternal} />);
+    fireEvent.click(await screen.findByRole("article", { name: "深度研究问题拆解" }));
+    const dialog = await screen.findByRole("dialog");
+    const preview = within(dialog);
+    for (let i = 1; i <= 6; i++) expect(preview.getByRole("heading", { level: i, name: "Part " + i })).toBeVisible();
+    expect(dialog.querySelector("blockquote strong")).toHaveTextContent("Quoted");
+    expect(dialog.querySelector("blockquote em")).toHaveTextContent("emphasized");
+    expect(dialog.querySelector("blockquote br")).toBeInTheDocument();
+    expect(dialog.querySelector("ol[start='3'] code")).toHaveTextContent("action");
+    expect(dialog.querySelector("pre code")).toHaveTextContent("<img src=x>");
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(dialog.querySelectorAll("[data-footnotes] li")).toHaveLength(2);
+    expect(preview.queryByText("Unused footnote.")).toBeNull();
+    expect(preview.queryByRole("link", { name: "blocked" })).toBeNull();
+    expect(preview.getByText("blocked")).toHaveClass("prompt-blocked-link");
+    fireEvent.click(preview.getByRole("link", { name: "Docs" }));
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/reference");
+  });
+
   it("never turns raw HTML, dangerous links, or remote images into active content", async () => {
     const unsafe = {
       ...details["prompt-one"],

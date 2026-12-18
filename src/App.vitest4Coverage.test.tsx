@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,6 +6,7 @@ import { App } from "./App";
 import { api } from "./api";
 import type { UiSkill } from "./api";
 import { DemoAppService } from "./appService";
+import * as scheduling from "./taskCoordinator";
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
@@ -348,6 +349,131 @@ describe("App Vitest 4 behavior coverage", () => {
     expect(screen.queryByText("example-org/private-skill-kit")).not.toBeInTheDocument();
   }, 15_000);
 
+  it("arms and stops schedules on save only, leaving an unsaved interval inactive", async () => {
+    const user = userEvent.setup();
+    const service = new DemoAppService();
+    const stop = vi.fn();
+    const arm = vi.spyOn(scheduling, "createForegroundSchedule").mockReturnValue({ stop });
+    window.history.replaceState(null, "", "/?tab=settings&lang=zh");
+    render(<App appService={service} />);
+    const section = (await screen.findByRole("heading", { name: "定时任务" })).closest("section")!;
+    const [check, backup] = within(section).getAllByRole("checkbox");
+    await user.click(check);
+    await user.click(backup);
+    expect(arm).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保存设置" }));
+    expect(arm).toHaveBeenCalledTimes(2);
+    await user.click(check);
+    await user.click(backup);
+    within(section).getByRole("slider").focus();
+    await user.keyboard("{ArrowRight}");
+    expect(arm).toHaveBeenCalledTimes(2);
+    expect(stop).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保存设置" }));
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("rechecks schedules on focus and before a tick without rebasing a stale settings draft", async () => {
+    const user = userEvent.setup();
+    const service = new DemoAppService();
+    const saved = (await service.bootstrap()).settings!;
+    const read = vi.fn().mockResolvedValue({ ...saved, autoCheckEnabled: true, defaultSyncTargets: ["codex"] });
+    Object.defineProperties(service, {
+      runtime: { value: "tauri" },
+      workspaceSession: { value: vi.fn().mockResolvedValue({ enabled: true }) },
+      readSettings: { value: read },
+    });
+    const check = vi.spyOn(service, "checkRepositories");
+    const stop = vi.fn();
+    const arm = vi.spyOn(scheduling, "createForegroundSchedule").mockReturnValue({ stop });
+    const conflict = Object.assign(new Error("已保存的设置有变动，请先刷新应用数据。"), { code: "settings_conflict" });
+    const sync = vi.spyOn(api, "syncInstalledSkills").mockRejectedValue(conflict);
+    const save = vi.spyOn(service, "updateSettings").mockRejectedValue(conflict);
+    window.history.replaceState(null, "", "/?tab=settings&lang=zh");
+    render(<App appService={service} />);
+    await screen.findByText("本次运行已开启");
+    expect(arm).not.toHaveBeenCalled();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(arm).toHaveBeenCalledOnce();
+    expect(screen.getByText(/当前表单保留原值/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Codex" })).not.toBeChecked();
+    const run = arm.mock.calls[0][0].run;
+    read.mockRejectedValueOnce(new Error("unavailable"));
+    await act(async () => { await run(); });
+    expect(check).not.toHaveBeenCalled();
+    read.mockResolvedValue({ ...saved, defaultSyncTargets: ["codex"] });
+    await act(async () => { await run(); });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(check).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "应用同步设置到已安装 Skills" }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ defaultSyncTargets: [], autoCheckEnabled: false }));
+    expect(screen.getByRole("status")).toHaveTextContent("请先刷新应用数据");
+    await user.click(screen.getByRole("checkbox", { name: "Antigravity App / IDE" }));
+    await user.click(screen.getByRole("button", { name: "保存设置" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultSyncTargets: ["antigravity"] }),
+      expect.objectContaining({ defaultSyncTargets: [], autoCheckEnabled: false }));
+    expect(screen.getByRole("checkbox", { name: "Antigravity App / IDE" })).toBeChecked();
+  });
+
+  it("reloads the desktop workspace through the confirmed settings action", async () => {
+    const user = userEvent.setup();
+    const service = new DemoAppService();
+    const session = vi.fn().mockResolvedValue({ enabled: false });
+    Object.defineProperties(service, {
+      runtime: { value: "tauri" },
+      workspaceSession: { value: session },
+    });
+    const bootstrap = vi.spyOn(service, "bootstrap");
+    window.history.replaceState(null, "", "/?tab=settings&lang=zh");
+    render(<App appService={service} />);
+
+    await screen.findByRole("button", { name: "允许本次运行" });
+    const codex = screen.getByRole("checkbox", { name: "Codex" });
+    await user.click(codex);
+    expect(codex).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "刷新应用数据" }));
+    expect(bootstrap).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "确认刷新" }));
+    await screen.findByText("已重新读取应用数据。");
+    expect(bootstrap).toHaveBeenCalledTimes(2);
+    expect(codex).not.toBeChecked();
+    expect(session.mock.calls).toEqual([[{ action: "status" }]]);
+  });
+
+  it("offers one shared Antigravity directory for defaults and individual Skills", async () => {
+    const user = userEvent.setup();
+    const service = new DemoAppService();
+    const save = vi.spyOn(service, "updateSettings");
+    window.history.replaceState(null, "", "/?tab=settings&lang=zh");
+    render(<App appService={service} />);
+
+    const option = { name: "Antigravity App / IDE" };
+    const target = await screen.findByRole("checkbox", option);
+    expect(target.closest("label")).toHaveAttribute("title", "~/.gemini/config/skills");
+    expect(screen.queryByRole("checkbox", { name: "Gemini" })).not.toBeInTheDocument();
+    expect(target).not.toBeChecked();
+    await user.click(target);
+    await user.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      defaultSyncTargets: ["antigravity"],
+    }), expect.objectContaining({ defaultSyncTargets: [] })));
+
+    await user.click(screen.getByRole("button", { name: "技能" }));
+    await user.click(rowContaining("content-skill-core"));
+    const inspector = within(currentInspector());
+    expect(inspector.getByRole("checkbox", option)).toBeChecked();
+    expect(inspector.queryByRole("checkbox", { name: "Gemini" })).not.toBeInTheDocument();
+    await user.click(inspector.getByRole("button", { name: "自定义" }));
+    expect(inspector.getByRole("checkbox", option)).toBeEnabled();
+    expect(inspector.getByRole("checkbox", option)).toBeChecked();
+    await user.click(inspector.getByRole("checkbox", option));
+    expect(inspector.getByRole("checkbox", option)).not.toBeChecked();
+    await user.click(inspector.getByRole("button", { name: "关闭" }));
+    await user.click(rowContaining("content-skill-core"));
+    expect(within(currentInspector()).getByRole("checkbox", option)).toBeEnabled();
+    expect(within(currentInspector()).getByRole("checkbox", option)).not.toBeChecked();
+  });
+
   it("applies sync and schedule settings and completes v2 migration through confirmed UI", async () => {
     const user = userEvent.setup();
     const service = new DemoAppService();
@@ -413,7 +539,13 @@ describe("App Vitest 4 behavior coverage", () => {
     await user.click(screen.getByRole("button", { name: "黑色主题" }));
     await user.click(screen.getByRole("button", { name: "紧凑" }));
     await user.click(screen.getByRole("checkbox", { name: "Codex" }));
-    await user.click(screen.getByRole("button", { name: "应用同步设置到已安装 Skills" }));
+    const apply = screen.getByRole("button", { name: "应用同步设置到已安装 Skills" });
+    await user.click(apply);
+    expect(screen.getByRole("status")).toHaveTextContent("请先保存同步设置");
+    expect(updateSettings).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledOnce());
+    await user.click(apply);
     expect(screen.getByRole("status")).toHaveTextContent("已应用同步设置到已安装 Skills。");
 
     const scheduleSection = screen.getByRole("heading", { name: "定时任务" }).closest("section")!;
@@ -424,13 +556,14 @@ describe("App Vitest 4 behavior coverage", () => {
     expect(scheduleToggles[1]).toBeChecked();
 
     await user.click(screen.getByRole("button", { name: "保存设置" }));
-    await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(2));
     expect(updateSettings.mock.calls.at(-1)?.[0]).toMatchObject({
       defaultSyncTargets: ["codex"],
       autoCheckEnabled: true,
       autoBackupEnabled: true,
     });
 
+    await user.click(screen.getByText("数据迁移"));
     await user.click(screen.getByRole("checkbox", {
       name: "同时导出提示词库（v2 .srtmigration）",
     }));
