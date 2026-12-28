@@ -749,3 +749,28 @@ fn star_remote_classifies_rejection_and_permission_failures() {
         assert_eq!(error.code, expected_code, "status={status}");
     }
 }
+
+#[test]
+fn skill_archive_limit_is_local_to_the_requested_operation() {
+    let bytes = vec![0x50, 0x4b, 0x03, 0x04];
+    let http = FakeGithubHttp::responding((0..3).map(|_| GithubHttpResponse {
+        status: 200,
+        headers: HeaderMap::new(),
+        body: Ok(bytes.clone()),
+    }));
+    let download = |transport: &dyn GithubHttpAdapter| {
+        tauri::async_runtime::block_on(super::download_zip(
+            transport,
+            "example-org",
+            "example",
+            "example-sha",
+            None,
+            "anonymous",
+        ))
+    };
+    let small = crate::adapters::SkillArchiveTransport(&http, bytes.len() - 1);
+    assert!(download(&small).is_err());
+    let exact = crate::adapters::SkillArchiveTransport(&http, bytes.len());
+    assert_eq!(download(&exact).unwrap(), bytes);
+    assert_eq!(download(&http).unwrap(), bytes);
+}

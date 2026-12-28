@@ -101,7 +101,7 @@ exception 公开记录；exception 必须对应真实 import，依赖消失后�
 - 任务采用 single-flight + generation：同一资源只允许一个有效执行者，晚回流的旧
   generation 不得覆盖新结果。
 - 调度仅在应用前台存活；任务完成后才计算下一次触发，慢任务不会跨间隔重入。
-- Skill 主库是事实源；工具目录是发布副本，删除只依据 `skill_sync_records`。
+- 主库保存共用文件。Codex 和 Claude Code 的链接归属由 `managed_skill_links` 和操作记录核实。其他工具复制仍使用 `skill_sync_records`。项目清单按技能实例引用来源，ZIP 只含所选文件。见 [ADR 0020](../adr/0020-skill-distribution.md)。
 
 ## 演进预算
 

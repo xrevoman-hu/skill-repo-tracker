@@ -143,18 +143,33 @@ impl AppState {
     }
 
     pub(super) fn github_auth_for_repo(&self, repo: &RepoRecord) -> GithubAuth {
-        if let Some(account_id) = repo.github_account_id.as_deref() {
-            let account = {
-                let db = match self.db.lock() {
-                    Ok(db) => db,
-                    Err(_) => return GithubAuth::anonymous(),
-                };
-                github_account_by_id(&db, account_id).ok().flatten()
-            };
-            if let Some(account) = account {
-                return self.auth_for_account_record(account, GithubAuthSource::RepoAccount);
-            }
+        let invalid = self
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT binding_invalid FROM repositories WHERE id=?1",
+                    [&repo.id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .ok()
+            })
+            .unwrap_or(true);
+        if invalid {
+            return GithubAuth::keychain_missing(repo.id.clone());
         }
-        self.default_github_auth()
+        let Some(account_id) = repo.github_account_id.as_deref() else {
+            return GithubAuth::anonymous();
+        };
+        let account = self
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| github_account_by_id(&db, account_id).ok().flatten());
+        match account {
+            Some(account) => self.auth_for_account_record(account, GithubAuthSource::RepoAccount),
+            None => GithubAuth::keychain_missing(account_id.to_owned()),
+        }
     }
 }

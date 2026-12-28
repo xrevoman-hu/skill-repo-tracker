@@ -489,3 +489,144 @@ test("无需备份仓库仍可选中和检测，但批量备份会跳过，且�
   await expect(page.getByRole("button", { name: "立即备份", exact: true })).toBeEnabled();
   expectNoExternalRequests();
 });
+
+test("项目文件夹的两种空状态都在可用内容区紧凑居中", async ({ page }, testInfo) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.goto("/?tab=skills&lang=zh");
+  await page.getByRole("button", { name: "项目文件夹" }).click();
+
+  async function checkEmpty(title: string, action: string, stage: string) {
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    for (const [width, height] of [[1440, 800], [1280, 760], [1120, 720]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByRole("button", { name: action, exact: true })).toBeInViewport();
+      const layout = await page.locator(".skill-projects .empty-state").evaluate(empty => {
+        const area = empty.parentElement!.getBoundingClientRect();
+        const top = empty.previousElementSibling!.getBoundingClientRect().bottom;
+        const [icon, heading, copy] = Array.from(empty.children, child => child.getBoundingClientRect());
+        return {
+          offsetX: Math.abs((icon.left + icon.right - area.left - area.right) / 2),
+          offsetY: Math.abs((icon.top + copy.bottom - top - area.bottom) / 2),
+          iconGap: heading.top - icon.bottom,
+          textGap: copy.top - heading.bottom,
+        };
+      });
+      await page.screenshot({ path: testInfo.outputPath(stage + "-" + width + ".png") });
+      expect.soft(layout.offsetX).toBeLessThan(2);
+      expect.soft(layout.offsetY).toBeLessThan(18);
+      expect.soft(layout.iconGap).toBeGreaterThanOrEqual(0);
+      expect.soft(layout.iconGap).toBeLessThanOrEqual(24);
+      expect.soft(layout.textGap).toBeGreaterThanOrEqual(0);
+      expect.soft(layout.textGap).toBeLessThanOrEqual(16);
+    }
+  }
+
+  await checkEmpty("还没有项目文件夹", "新建文件夹", "no-folders");
+  await page.getByRole("button", { name: "新建文件夹" }).click();
+  await page.getByRole("textbox", { name: "文件夹名称" }).fill("啊");
+  await page.getByRole("button", { name: "创建", exact: true }).click();
+  await checkEmpty("选择项目需要的技能", "选择技能", "empty-folder");
+  await expect(page.getByRole("button", { name: "导出 ZIP" })).toBeDisabled();
+  expectNoExternalRequests();
+});
+
+test("文件夹分页在长列表底部保持可见，换页后选中项与详情一致", async ({ page }, testInfo) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.goto("/?tab=skills&lang=zh");
+  await page.getByRole("button", { name: "项目文件夹" }).click();
+  const create = page.getByRole("button", { name: "新建文件夹" });
+  const pager = page.getByRole("combobox", { name: "文件夹页码" });
+  for (let i = 1; i <= 31; i++) {
+    await create.click();
+    await page.getByRole("textbox", { name: "文件夹名称" }).fill("技能项目 " + i);
+    await page.getByRole("button", { name: "创建", exact: true }).click();
+    if (i === 10) await expect(pager).toBeHidden();
+  }
+  await expect(pager).toHaveValue("4");
+  await expect(page.getByRole("heading", { name: "技能项目 31" })).toBeVisible();
+  await pager.selectOption("2");
+  const folders = page.getByRole("group", { name: "文件夹", exact: true });
+  await expect(folders.getByRole("button")).toHaveCount(10);
+  await folders.getByRole("button", { name: /技能项目 18/ }).click();
+  for (const [width, height] of [[1440, 800], [1280, 760], [1120, 720]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole("heading", { name: "技能项目 18" })).toBeVisible();
+    await expect(pager).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "上一页" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "下一页" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "选择技能", exact: true })).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath("folder-pages-" + width + ".png") });
+  }
+  expectNoExternalRequests();
+});
+
+test("技能按工具独立链接，项目选择跨筛选且不安装技能", async ({ page }, testInfo) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.setViewportSize({ width: 1120, height: 720 });
+  await page.goto("/?tab=skills&lang=zh");
+  const name = "source-reviewer-skill";
+  const codex = page.getByRole("checkbox", { name: "Codex · " + name });
+  const claude = page.getByRole("checkbox", { name: "Claude Code · " + name });
+  await expect(codex).toBeEnabled();
+  await codex.press("Space");
+  await expect(codex).toBeChecked();
+  await claude.check();
+  await codex.uncheck();
+  await expect(claude).toBeChecked();
+  await expect(page.locator("aside.skill-inspector")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "整理旧版副本" })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("skill-links-1120.png") });
+
+  await page.getByPlaceholder("搜索 Skill 名称...").fill("source-reviewer");
+  await page.getByRole("button", { name: "项目文件夹" }).click();
+  await page.getByRole("button", { name: "新建文件夹" }).click();
+  await page.getByRole("textbox", { name: "文件夹名称" }).fill("前端审查");
+  await page.getByRole("button", { name: "创建", exact: true }).click();
+  const select = page.getByRole("button", { name: "选择技能", exact: true });
+  await select.click();
+  const picker = page.getByRole("dialog", { name: "选择技能" });
+  const search = picker.getByRole("searchbox");
+  await expect(search).toBeFocused();
+  await search.fill("scene-director");
+  await picker.getByRole("checkbox", { name: /scene-director/ }).check();
+  await search.fill("source-reviewer");
+  await picker.getByRole("checkbox", { name: /source-reviewer/ }).check();
+  await search.clear();
+  await expect(picker.getByText("已选 2 项")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("skill-selector-1120.png") });
+  await picker.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(select).toBeFocused();
+  const exportButton = page.getByRole("button", { name: "导出 ZIP" });
+  for (const [width, height] of [[1120, 720], [1280, 800], [1440, 1024]]) {
+    await page.setViewportSize({ width, height });
+    await expect(select).toBeInViewport();
+    await expect(exportButton).toBeInViewport();
+    expect(await page.locator(".skill-project-grid").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("skill-projects-" + width + ".png") });
+  }
+  await exportButton.click();
+  await expect(page.locator(".project-report")).toContainText("skills/scene-director-skill/");
+  await page.getByRole("button", { name: "全部技能" }).click();
+  await expect(page.getByPlaceholder("搜索 Skill 名称...")).toHaveValue("source-reviewer");
+  await page.getByPlaceholder("搜索 Skill 名称...").clear();
+  await expect(page.getByRole("button", { name: "存入主库: scene-director-skill" })).toBeEnabled();
+  await expect(claude).toBeChecked();
+  expectNoExternalRequests();
+});
+
+test("English skill folders in the compact dark view keep the focused action visible", async ({ page }, testInfo) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.setViewportSize({ width: 1120, height: 720 });
+  await page.goto("/?tab=skills&lang=en&theme=dark&density=compact");
+  await expect(page.getByRole("button", { name: "Project folders" })).toBeInViewport();
+  await page.getByRole("checkbox", { name: "Codex · scene-director-skill" }).press("Space");
+  const confirm = page.getByRole("dialog", { name: "Store and link" });
+  await expect(confirm.getByRole("button", { name: "Store and link to Codex" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(page.getByRole("checkbox", { name: "Codex · scene-director-skill" })).not.toBeChecked();
+  await page.screenshot({ path: testInfo.outputPath("skill-links-en-dark-1120.png") });
+  await page.getByRole("button", { name: "Project folders" }).press("Enter");
+  await expect(page.getByRole("button", { name: "New folder" })).toBeInViewport();
+  expectNoExternalRequests();
+});

@@ -39,7 +39,7 @@ GitHub Security Advisory 私密报告；若不可用，只提交不含敏感数�
 - 凭据库不包含远程凭据服务。Windows 恢复、文件权限和原生消费仍为 BLOCKED，不声称跨平台验收完成。
 - 打开备份目录只接受稳定 ID/根目录意图，由后端重建并 canonicalize；导入、目录选择等
   明确由用户选定路径的 command 仍必须在后端重新校验类型、范围和访问边界。
-- Skill 删除仅限本应用已登记的同步副本。
+- 工具目录仅撤回已核实归属的受管链接和复制副本。项目 ZIP 包含明文文件，分享前请检查来源、脚本及私有内容。
 - 本项目当前 Release 是 ad-hoc 测试分发，不声称 Developer ID 或 notarization。
 
 详细不变量见 `docs/adr/` 与 `docs/rules/data-security.md`。

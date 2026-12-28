@@ -106,6 +106,32 @@ impl CredentialStore for SystemKeychain {
 
 pub(super) trait GithubHttpAdapter: Send + Sync {
     fn execute(&self, request: reqwest::Request) -> GithubHttpFuture<'_>;
+
+    fn execute_bounded(&self, request: reqwest::Request, max_bytes: usize) -> GithubHttpFuture<'_> {
+        // In-memory fixtures already hold the body. The network implementation
+        // applies this same bound incrementally while reading each chunk.
+        Box::pin(async move {
+            let mut response = Self::execute(self, request).await?;
+            if response
+                .body
+                .as_ref()
+                .is_ok_and(|bytes| bytes.len() > max_bytes)
+            {
+                response.body = Err("GitHub response exceeds the selected limit".into());
+            }
+            Ok(response)
+        })
+    }
+}
+
+// Only the new skill acquisition flow opts into a per-operation source limit.
+// Tracking and full repository backups retain their existing transport policy.
+pub(super) struct SkillArchiveTransport<'a>(pub &'a dyn GithubHttpAdapter, pub usize);
+
+impl GithubHttpAdapter for SkillArchiveTransport<'_> {
+    fn execute(&self, request: reqwest::Request) -> GithubHttpFuture<'_> {
+        self.0.execute_bounded(request, self.1)
+    }
 }
 
 pub(super) struct GithubHttpResponse {
@@ -181,6 +207,10 @@ impl Default for ReqwestGithubHttpAdapter {
 
 impl GithubHttpAdapter for ReqwestGithubHttpAdapter {
     fn execute(&self, request: reqwest::Request) -> GithubHttpFuture<'_> {
+        self.execute_bounded(request, usize::MAX)
+    }
+
+    fn execute_bounded(&self, request: reqwest::Request, max_bytes: usize) -> GithubHttpFuture<'_> {
         if !github_request_allowed(request.url()) {
             let host = request.url().host_str().unwrap_or("<unknown>").to_string();
             return Box::pin(async move {
@@ -195,19 +225,32 @@ impl GithubHttpAdapter for ReqwestGithubHttpAdapter {
                     error.to_string()
                 }
             })?;
-            Ok(collect_github_response(response).await)
+            Ok(collect_github_response(response, max_bytes).await)
         })
     }
 }
 
-async fn collect_github_response(response: reqwest::Response) -> GithubHttpResponse {
+async fn collect_github_response(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> GithubHttpResponse {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let body = response
-        .bytes()
-        .await
-        .map(|bytes| bytes.to_vec())
-        .map_err(|error| github_body_error(error.is_timeout(), &error.to_string()));
+    let body = async {
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| github_body_error(e.is_timeout(), &e.to_string()))?
+        {
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err("GitHub response exceeds the selected limit".to_string());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
+    .await;
     github_http_response(status, headers, body)
 }
 

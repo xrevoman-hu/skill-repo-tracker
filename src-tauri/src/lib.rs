@@ -51,7 +51,22 @@ mod prompts;
 mod repository_backups;
 mod settings_directories;
 mod settings_snapshot;
+mod skill_conversion;
+mod skill_export;
+mod skill_export_output;
+mod skill_export_tree;
+mod skill_fetch;
 mod skill_hash;
+mod skill_index;
+mod skill_links;
+mod skill_links_fs;
+mod skill_links_journal;
+#[cfg(test)]
+#[path = "skill_links_tests.rs"]
+mod skill_links_tests;
+mod skill_projects;
+mod skill_schema;
+mod skill_sources;
 #[cfg(test)]
 #[path = "startup_guard_tests.rs"]
 mod startup_guard_tests;
@@ -259,6 +274,7 @@ impl AppState {
         fs::create_dir_all(&data_dir)?;
         let (db_path, _debug_prompt_database) = database_path_for_run(&data_dir)?;
         let conn = Connection::open(&db_path)?;
+        skill_index::snapshot_before_upgrade(&conn, &db_path)?;
         migrate(&conn)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         #[cfg(debug_assertions)]
@@ -321,6 +337,7 @@ impl AppState {
 
         let cleanup_report = match filesystem_lock.try_acquire() {
             Ok(Some(_guard)) => {
+                skill_export::recover_interrupted(&conn)?;
                 cleanup_temp_artifacts_with_lock_held(&conn, &temp_registry, &data_dir, &home)
             }
             Ok(None) => CleanupReport {
@@ -833,6 +850,10 @@ fn normalize_skill_for_migration_transport(mut skill: MigrationSkill) -> Migrati
 
     // Migration packages contain metadata only. They never carry the local Skill tree,
     // active conflict/task rows, deleted copies, or paths from the source machine.
+    skill.sync_targets = skill
+        .sync_targets
+        .as_deref()
+        .map(|raw| serialize_sync_targets(&parse_sync_targets(Some(raw))));
     skill.installed = false;
     skill.status = if skill.remote_hash.is_some() {
         "not-installed".to_string()
@@ -1266,6 +1287,7 @@ struct SkillSyncRecord {
     target_id: String,
     target_path: String,
     skill_path: String,
+    content_hash: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -1910,7 +1932,7 @@ fn migrate_independent_skill_library(
     conn: &Connection,
     _home: &Path,
     default_library_root: &Path,
-    legacy_skills_root: Option<&str>,
+    _legacy_skills_root: Option<&str>,
     had_library_setting: bool,
 ) -> Result<(), AppError> {
     if had_library_setting {
@@ -1921,63 +1943,10 @@ fn migrate_independent_skill_library(
     }
 
     let target_root = default_library_root;
-    let legacy_source = legacy_skills_root
-        .map(expand_tilde)
-        .filter(|path| path.exists());
-
-    if let Some(source_root) = legacy_source.as_ref() {
-        if source_root != target_root && source_root.is_dir() {
-            copy_dir_contents_missing(source_root, target_root)?;
-            migrate_installed_skill_paths(conn, source_root, target_root)?;
-        }
-    }
-
+    // A historical root can be a tool directory containing user-owned skills.
+    // Never copy it or infer library ownership during startup.
     set_setting(conn, "skill_library_root", path_string(target_root))?;
     set_setting(conn, "skills_root", path_string(target_root))?;
-    Ok(())
-}
-
-fn migrate_installed_skill_paths(
-    conn: &Connection,
-    old_root: &Path,
-    new_root: &Path,
-) -> Result<(), AppError> {
-    let old_root_string = path_string(old_root);
-    let mut stmt = conn.prepare("SELECT id, name, install_path FROM skills WHERE installed = 1")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
-    })?;
-    let mut updates = Vec::new();
-    for row in rows {
-        let (id, name, install_path) = row?;
-        let next_path = match install_path.as_deref() {
-            Some(raw_path) => {
-                let expanded = expand_tilde(raw_path);
-                if let Ok(relative) = expanded.strip_prefix(old_root) {
-                    Some(new_root.join(relative))
-                } else if raw_path == old_root_string {
-                    Some(new_root.join(&name))
-                } else {
-                    None
-                }
-            }
-            None => Some(new_root.join(&name)),
-        };
-        if let Some(next_path) = next_path {
-            updates.push((id, path_string(&next_path)));
-        }
-    }
-    drop(stmt);
-    for (id, path) in updates {
-        conn.execute(
-            "UPDATE skills SET install_path = ?2 WHERE id = ?1",
-            params![id, path],
-        )?;
-    }
     Ok(())
 }
 
@@ -2099,7 +2068,9 @@ fn temp_artifact_cleanup_roots(conn: &Connection, home: &Path) -> Result<Vec<Pat
     candidates.extend(skill_library_root_history(conn)?);
     candidates.extend(
         sync_target_specs(home)
-            .filter(|target| check_target_root(target.id, &target.path).is_ok())
+            .filter(|target| {
+                is_active_target(target.id) && check_target_root(target.id, &target.path).is_ok()
+            })
             .map(|target| target.path),
     );
 
@@ -2107,7 +2078,7 @@ fn temp_artifact_cleanup_roots(conn: &Connection, home: &Path) -> Result<Vec<Pat
     Ok(candidates
         .into_iter()
         .map(|path| normalize_cleanup_root(&path))
-        .filter(|path| seen.insert(path.clone()))
+        .filter(|path| skill_index::allow_cleanup(home, path) && seen.insert(path.clone()))
         .collect())
 }
 
@@ -2208,6 +2179,7 @@ fn sync_backup_root(home: &Path) -> PathBuf {
 
 fn sync_target_info(home: &Path) -> Vec<SyncTargetInfo> {
     sync_target_specs(home)
+        .filter(|target| is_active_target(target.id))
         .map(|target| SyncTargetInfo {
             id: target.id.to_string(),
             label: target.label.to_string(),
@@ -2340,7 +2312,7 @@ fn set_setting(conn: &Connection, key: &str, value: impl ToString) -> Result<(),
 }
 
 fn settings_from_db(conn: &Connection, token_configured: bool) -> Result<AppSettings, AppError> {
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let home = skill_links::home_dir()?;
     let skill_library_root = get_setting(conn, "skill_library_root")?
         .or(get_setting(conn, "skills_root")?)
         .unwrap_or_else(|| path_string(&default_skill_library_root(&home)));
@@ -2623,7 +2595,11 @@ fn load_ui_skills(conn: &Connection) -> Result<Vec<UiSkill>, AppError> {
                 remote_version, status, installed, created_at, updated_at, source_type, local_path,
                 install_path, deleted_at, deleted_path, sync_targets_mode, sync_targets, search_text,
                 remote_hash, handled_remote_sha, handled_remote_hash
-         FROM skills
+         FROM skills s
+         WHERE NOT (s.source_type='installed_local' AND s.installed=0 AND s.deleted_at IS NULL)
+           AND NOT (s.source_type='installed_local' AND s.installed=1 AND EXISTS (
+             SELECT 1 FROM skills owner WHERE owner.install_path=s.install_path
+             AND owner.source_type<>'installed_local' AND owner.installed=1))
          ORDER BY
            CASE WHEN deleted_at IS NOT NULL THEN 5 ELSE 0 END,
            CASE status
@@ -3340,7 +3316,7 @@ fn scan_skills_from_zip(bytes: &[u8], repo_name: &str) -> Result<Vec<SkillScan>,
             continue;
         }
         let raw_name = file.name()?.into_owned();
-        if !raw_name.ends_with("SKILL.md") {
+        if raw_name.rsplit('/').next() != Some("SKILL.md") {
             continue;
         }
         let relative = strip_zip_root(&raw_name);
@@ -3623,6 +3599,7 @@ fn sync_skills(
     repo_id: &str,
     scans: &[SkillScan],
 ) -> Result<(), AppError> {
+    skill_index::check_scan(conn, repo_id, scans)?;
     type ExistingSkillState = (
         i64,
         Option<String>,
@@ -3637,7 +3614,7 @@ fn sync_skills(
     for scan in scans {
         let id = skill_id(repo_id, &scan.path);
         seen.push(id.clone());
-        let transaction = conn.unchecked_transaction()?;
+        let transaction = conn;
         let existing: Option<ExistingSkillState> = transaction
             .query_row(
                 "SELECT installed, installed_hash, remote_hash, status, local_version,
@@ -3709,7 +3686,7 @@ fn sync_skills(
               source_type, local_path, install_path, deleted_at, search_text)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'github_repo', NULL, NULL, NULL, ?16)
              ON CONFLICT(id) DO UPDATE SET
-              name = excluded.name,
+              name = CASE WHEN skills.installed=1 OR skills.deleted_path IS NOT NULL THEN skills.name ELSE excluded.name END,
               description = excluded.description,
               repo_name = excluded.repo_name,
               ref_name = excluded.ref_name,
@@ -3720,8 +3697,7 @@ fn sync_skills(
               status = excluded.status,
               source_type = excluded.source_type,
               search_text = excluded.search_text,
-              deleted_at = NULL,
-              deleted_path = NULL",
+              deleted_at = skills.deleted_at",
             params![
                 id,
                 repo_id,
@@ -3754,7 +3730,7 @@ fn sync_skills(
                 params![id, repo.sha, legacy_hash, scan.content_hash, now],
             )?;
         }
-        transaction.commit()?;
+        transaction.execute("UPDATE skills SET scan_digest=CASE WHEN scan_sha=?2 THEN scan_digest ELSE NULL END, scan_sha=?2 WHERE id=?1",params![id,repo.sha])?;
     }
 
     let mut stmt = conn.prepare("SELECT id FROM skills WHERE repo_id = ?1")?;
@@ -3779,10 +3755,23 @@ fn save_repository_with_plugins(
     github_account_id: Option<&str>,
     readme_search_text: &str,
 ) -> Result<String, AppError> {
-    let id =
-        save_repository_with_account(conn, remote, scans, github_account_id, readme_search_text)?;
-    sync_plugins(conn, &id, &remote.full_name, &remote.sha, scans, plugins)?;
-    Ok(id)
+    conn.execute_batch("SAVEPOINT skill_source_scan")?;
+    let result = (|| {
+        let id = save_repository_with_account(
+            conn,
+            remote,
+            scans,
+            github_account_id,
+            readme_search_text,
+        )?;
+        sync_plugins(conn, &id, &remote.full_name, &remote.sha, scans, plugins)?;
+        Ok(id)
+    })();
+    if result.is_err() {
+        conn.execute_batch("ROLLBACK TO skill_source_scan")?;
+    }
+    conn.execute_batch("RELEASE skill_source_scan")?;
+    result
 }
 
 fn save_repository_with_account(
@@ -3861,6 +3850,7 @@ fn save_repository_with_account(
         ],
     )?;
     sync_skills(conn, remote, &id, scans)?;
+    conn.execute("UPDATE repositories SET verified_sha=?2,verified_at=?3,binding_invalid=0 WHERE id=?1 AND github_account_id IS ?4",params![id,remote.sha,now,github_account_id])?;
     Ok(id)
 }
 
@@ -3885,6 +3875,11 @@ fn sync_local_skills(conn: &Connection, request: LocalSkillSync<'_>) -> Result<(
         } else {
             request.root.join(&scan.path)
         };
+        if request.installed && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM skills WHERE installed=1 AND install_path=?1 AND source_type<>'installed_local')",
+            [path_string(&skill_dir)],|r|r.get::<_,bool>(0))?{
+            continue;
+        }
         let installed_hash = if request.installed {
             Some(hash_directory(&skill_dir)?)
         } else {
@@ -3898,26 +3893,31 @@ fn sync_local_skills(conn: &Connection, request: LocalSkillSync<'_>) -> Result<(
         conn.execute(
             "INSERT INTO skills
              (id, repo_id, name, description, repo_name, path, ref_name, local_version,
-              remote_version, status, installed, created_at, updated_at, installed_hash, source_type, local_path, install_path, deleted_at, search_text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16, NULL, ?17)
+              remote_version, status, installed, created_at, updated_at, installed_hash, source_type, local_path, install_path, deleted_at, search_text, remote_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16, NULL, ?17, ?18)
              ON CONFLICT(id) DO UPDATE SET
-              name = excluded.name,
+              name = CASE WHEN skills.installed=1 OR skills.deleted_path IS NOT NULL THEN skills.name ELSE excluded.name END,
               description = excluded.description,
               repo_name = excluded.repo_name,
               path = excluded.path,
               ref_name = excluded.ref_name,
-              local_version = excluded.local_version,
               remote_version = excluded.remote_version,
-              status = excluded.status,
-              installed = excluded.installed,
+              remote_hash = excluded.remote_hash,
+              installed = CASE WHEN excluded.installed=1 AND skills.deleted_at IS NULL THEN 1 ELSE skills.installed END,
+              install_path = CASE WHEN excluded.installed=1 AND skills.deleted_at IS NULL THEN excluded.install_path ELSE skills.install_path END,
+              installed_hash = CASE WHEN excluded.installed=1 AND skills.installed=0 AND skills.deleted_at IS NULL THEN excluded.installed_hash ELSE skills.installed_hash END,
+              status = CASE
+                WHEN skills.installed = 0 THEN excluded.status
+                WHEN excluded.source_type = 'installed_local' THEN skills.status
+                WHEN skills.installed_hash = excluded.remote_hash THEN 'installed-latest'
+                WHEN skills.status IN ('local-modified','update-conflict') THEN skills.status
+                WHEN skills.handled_remote_hash = excluded.remote_hash THEN 'installed-customized'
+                WHEN skills.status = 'installed-customized' THEN 'update-conflict'
+                ELSE 'update-available' END,
               updated_at = excluded.updated_at,
-              installed_hash = excluded.installed_hash,
               source_type = excluded.source_type,
               local_path = excluded.local_path,
-              install_path = excluded.install_path,
-              search_text = excluded.search_text,
-              deleted_at = NULL,
-              deleted_path = NULL",
+              search_text = excluded.search_text",
             params![
                 id,
                 request.repo_id,
@@ -3936,6 +3936,7 @@ fn sync_local_skills(conn: &Connection, request: LocalSkillSync<'_>) -> Result<(
                 path_string(&skill_dir),
                 if request.installed { Some(path_string(&skill_dir)) } else { None },
                 scan.search_text,
+                if request.installed { None } else { Some(&scan.content_hash) },
             ],
         )?;
     }
@@ -3977,6 +3978,7 @@ fn save_local_repository_with_plugins(
     } else {
         local_repo_id(&canonical_root)
     };
+    skill_index::check_scan(conn, &id, scans)?;
     let now = utc_now();
     let name = if installed_library {
         LOCAL_SKILLS_LIBRARY_NAME.to_string()
@@ -4030,6 +4032,10 @@ fn save_local_repository_with_plugins(
             readme_search_text,
         ],
     )?;
+    conn.execute(
+        "UPDATE repositories SET source_identity=?2 WHERE id=?1",
+        params![id, skill_index::directory_identity(&canonical_root)?],
+    )?;
     sync_local_skills(
         conn,
         LocalSkillSync {
@@ -4077,135 +4083,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn normalized_skill_zip_path(skill_path: &str) -> Result<PathBuf, AppError> {
-    if skill_path == "." || skill_path.trim().is_empty() {
-        return Ok(PathBuf::new());
-    }
-    if skill_path.contains(['\\', '\0']) {
-        return Err(AppError::with_details(
-            "zip_path_unsafe",
-            "Skill ZIP 内路径不安全，已停止安装。",
-            skill_path,
-        ));
-    }
-    let path = Path::new(skill_path.trim_matches('/'));
-    if path.as_os_str().is_empty()
-        || !path
-            .components()
-            .all(|component| matches!(component, std::path::Component::Normal(_)))
-    {
-        return Err(AppError::with_details(
-            "zip_path_unsafe",
-            "Skill ZIP 内路径不安全，已停止安装。",
-            skill_path,
-        ));
-    }
-    Ok(path.to_path_buf())
-}
-
-fn extract_skill_to_registered_temp(
-    bytes: &[u8],
-    skill_path: &str,
-    destination: &Path,
-    skill_name: &str,
-    registry: &TempArtifactRegistry,
-) -> Result<TempArtifactGuard, AppError> {
-    validate_skill_directory_name(skill_name).map_err(|details| {
-        AppError::with_details(
-            "skill_name_unsafe",
-            "Skill 名称不能作为安全目录名。",
-            details,
-        )
-    })?;
-    let parent = destination.parent().ok_or_else(|| {
-        AppError::with_details(
-            "filesystem_error",
-            "Skill 安装目录缺少父目录。",
-            path_string(destination),
-        )
-    })?;
-    let requested_path = normalized_skill_zip_path(skill_path)?;
-    let mut guard = TempArtifactGuard::create(
-        registry.clone(),
-        parent,
-        destination,
-        skill_name,
-        TempArtifactKind::Install,
-    )?;
-    let payload = guard.payload_path();
-    fs::create_dir(&payload)?;
-
-    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
-    let mut extracted_files = 0_usize;
-    for index in 0..archive.len() {
-        let mut file = archive.by_index(index)?;
-        let raw_name = file.name()?.into_owned();
-        let enclosed = file.enclosed_name().ok_or_else(|| {
-            AppError::with_details(
-                "zip_path_unsafe",
-                "Skill ZIP 包含越界路径，已停止安装。",
-                &raw_name,
-            )
-        })?;
-        let mut components = enclosed.components();
-        let Some(std::path::Component::Normal(_archive_root)) = components.next() else {
-            return Err(AppError::with_details(
-                "zip_path_unsafe",
-                "Skill ZIP 顶层路径无效，已停止安装。",
-                &raw_name,
-            ));
-        };
-        let archive_relative = components.as_path();
-        let output_relative = if requested_path.as_os_str().is_empty() {
-            archive_relative
-        } else {
-            let Ok(relative) = archive_relative.strip_prefix(&requested_path) else {
-                continue;
-            };
-            relative
-        };
-        if output_relative.as_os_str().is_empty() {
-            continue;
-        }
-        if !output_relative
-            .components()
-            .all(|component| matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(AppError::with_details(
-                "zip_path_unsafe",
-                "Skill ZIP 输出路径不安全，已停止安装。",
-                output_relative.to_string_lossy(),
-            ));
-        }
-        let output_path = payload.join(output_relative);
-        if !output_path.starts_with(&payload) {
-            return Err(AppError::with_details(
-                "zip_path_unsafe",
-                "Skill ZIP 输出路径越界，已停止安装。",
-                output_path.to_string_lossy(),
-            ));
-        }
-        if file.is_dir() {
-            fs::create_dir_all(&output_path)?;
-        } else {
-            if let Some(parent) = output_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut output = fs::File::create(&output_path)?;
-            std::io::copy(&mut file, &mut output)?;
-            extracted_files += 1;
-        }
-    }
-    if extracted_files == 0 {
-        return Err(AppError::new(
-            "skill_archive_empty",
-            "ZIP 中未找到可安装的 Skill 文件。",
-        ));
-    }
-    guard.mark_ready()?;
-    Ok(guard)
-}
-
 struct PendingRegisteredReplacement {
     guard: Option<TempArtifactGuard>,
     destination: PathBuf,
@@ -4245,9 +4122,9 @@ impl PendingRegisteredReplacement {
             )
         })?;
         let payload = guard.payload_path();
-        let preserve_new = fs::rename(&self.destination, &payload);
+        let preserve_new = skill_index::move_registered(&self.destination, &payload);
         let restore_original = if preserve_new.is_ok() && self.had_original {
-            fs::rename(&self.original, &self.destination)
+            skill_index::move_registered(&self.original, &self.destination)
         } else {
             Ok(())
         };
@@ -4294,6 +4171,7 @@ fn begin_registered_temp_replacement(
     mut guard: TempArtifactGuard,
     destination: &Path,
     expected_hash: &str,
+    observed: Option<&Option<skill_links_fs::Identity>>,
 ) -> Result<PendingRegisteredReplacement, AppError> {
     let parent = destination.parent().ok_or_else(|| {
         AppError::with_details(
@@ -4309,7 +4187,8 @@ fn begin_registered_temp_replacement(
             path_string(destination),
         )
     })?;
-    let normalized_destination = parent.canonicalize()?.join(file_name);
+    let normalized_parent = parent.canonicalize()?;
+    let normalized_destination = normalized_parent.join(file_name);
     if guard.destination() != normalized_destination {
         return Err(AppError::with_details(
             "skill_destination_changed",
@@ -4360,12 +4239,19 @@ fn begin_registered_temp_replacement(
         Err(error) => return Err(error.into()),
     };
 
+    if let Some(expected) = observed {
+        let parent = skill_links_fs::Dir::open_root(&normalized_parent)?;
+        let child = file_name.to_str().ok_or_else(skill_links_fs::changed)?;
+        if had_original != expected.is_some() || &parent.entry(child)? != expected {
+            return Err(skill_links_fs::changed());
+        }
+    }
     let original = guard.path().join("original");
     guard.mark_replacing()?;
     if had_original {
         guard.record_original_path(&original)?;
-        if let Err(error) = fs::rename(&normalized_destination, &original) {
-            let details = format!("move existing destination failed: {error}");
+        if let Err(error) = skill_index::move_registered(&normalized_destination, &original) {
+            let details = format!("move existing destination failed: {error:?}");
             return match guard.mark_rolled_back() {
                 Ok(()) => Err(AppError::with_details(
                     "skill_replace_failed",
@@ -4381,11 +4267,11 @@ fn begin_registered_temp_replacement(
         }
     }
 
-    if let Err(replace_error) = fs::rename(&payload, &normalized_destination) {
+    if let Err(replace_error) = skill_index::move_registered(&payload, &normalized_destination) {
         if had_original {
-            match fs::rename(&original, &normalized_destination) {
+            match skill_index::move_registered(&original, &normalized_destination) {
                 Ok(()) => {
-                    let details = format!("place new destination failed: {replace_error}");
+                    let details = format!("place new destination failed: {replace_error:?}");
                     return match guard.mark_rolled_back() {
                         Ok(()) => Err(AppError::with_details(
                             "skill_replace_failed",
@@ -4401,7 +4287,7 @@ fn begin_registered_temp_replacement(
                 }
                 Err(restore_error) => {
                     let details = format!(
-                        "place new destination failed: {replace_error}; restore failed: {restore_error}"
+                        "place new destination failed: {replace_error:?}; restore failed: {restore_error:?}"
                     );
                     guard.mark_recovery_required(&details)?;
                     return Err(AppError::with_details(
@@ -4412,7 +4298,7 @@ fn begin_registered_temp_replacement(
                 }
             }
         }
-        let details = format!("place new destination failed: {replace_error}");
+        let details = format!("place new destination failed: {replace_error:?}");
         guard.mark_recovery_required(&details)?;
         return Err(AppError::with_details(
             "skill_replace_recovery_required",
@@ -4424,9 +4310,9 @@ fn begin_registered_temp_replacement(
     let final_hash = hash_directory(&normalized_destination)?;
     if final_hash != expected_hash {
         let validation_error = format!("expected={expected_hash}; actual={final_hash}");
-        let payload_restore = fs::rename(&normalized_destination, &payload);
+        let payload_restore = skill_index::move_registered(&normalized_destination, &payload);
         let original_restore = if payload_restore.is_ok() && had_original {
-            fs::rename(&original, &normalized_destination)
+            skill_index::move_registered(&original, &normalized_destination)
         } else {
             Ok(())
         };
@@ -4473,20 +4359,11 @@ fn move_skill_to_deleted(
 ) -> Result<PathBuf, AppError> {
     let deleted_root = data_dir.join("deleted-skills");
     fs::create_dir_all(&deleted_root)?;
-    let deleted_path = deleted_root.join(format!(
-        "{}-{}",
-        Local::now().format("%Y%m%d%H%M%S"),
+    let deleted_path = deleted_root.join(unique_operation_id(&format!(
+        "removed-{}",
         slugify(skill_name)
-    ));
-    if source.exists() {
-        match fs::rename(source, &deleted_path) {
-            Ok(()) => {}
-            Err(_) => {
-                copy_dir_all(source, &deleted_path)?;
-                fs::remove_dir_all(source)?;
-            }
-        }
-    }
+    )));
+    skill_index::move_library_tree(source, &deleted_path)?;
     Ok(deleted_path)
 }
 
@@ -4509,101 +4386,38 @@ fn copy_dir_all(source: &Path, dest: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-fn copy_dir_contents_missing(source: &Path, dest: &Path) -> Result<(), AppError> {
-    fs::create_dir_all(dest)?;
-    for entry in WalkDir::new(source)
-        .min_depth(1)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
-        let relative = entry.path().strip_prefix(source).map_err(|err| {
-            AppError::with_details("filesystem_error", "复制目录失败。", err.to_string())
-        })?;
-        let target = dest.join(relative);
-        if target.exists() {
-            continue;
-        }
-        if entry.file_type().is_dir() {
-            fs::create_dir_all(&target)?;
-        } else {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-fn remove_path(path: &Path) -> Result<(), AppError> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.is_dir() && !metadata.file_type().is_symlink() {
-        fs::remove_dir_all(path)?;
-    } else {
-        fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
 fn backup_sync_target(
     target_id: &str,
     skill_name: &str,
     source: &Path,
     keep: i64,
 ) -> Result<Option<PathBuf>, AppError> {
-    if !source.exists() {
+    if skill_links_fs::optional_metadata(source)?.is_none() {
         return Ok(None);
     }
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let skill_slug = slugify(skill_name);
-    let timestamp = Local::now().format("%Y%m%d%H%M%S%.3f").to_string();
-    let backup_dir = sync_backup_root(&home)
+    let home = skill_links::home_dir()?;
+    let root = sync_backup_root(&home)
         .join(target_id)
-        .join(&skill_slug)
-        .join(timestamp);
-    if source.is_dir() {
-        copy_dir_all(source, &backup_dir)?;
-    } else {
-        fs::create_dir_all(&backup_dir)?;
-        fs::copy(source, backup_dir.join("content"))?;
-    }
-    let manifest = serde_json::json!({
-        "targetId": target_id,
-        "skillName": skill_name,
-        "sourcePath": path_string(source),
-        "backupPath": path_string(&backup_dir),
-        "createdAt": utc_now(),
-    });
-    fs::write(
-        backup_dir.join("manifest.json"),
-        serde_json::to_vec_pretty(&manifest).map_err(|err| {
-            AppError::with_details(
-                "json_error",
-                "同步备份 manifest 生成失败。",
-                err.to_string(),
-            )
-        })?,
-    )?;
-    prune_sync_backups(target_id, &skill_slug, keep.max(1) as usize)?;
-    Ok(Some(backup_dir))
+        .join(slugify(skill_name));
+    let archive = sync_targets::CopyBackup::new(&home, &root, target_id, skill_name, source)?;
+    let backup = archive.save()?;
+    prune_sync_backups(&archive, &backup, keep.max(1) as usize)?;
+    Ok(Some(backup))
 }
 
-fn prune_sync_backups(target_id: &str, skill_slug: &str, keep: usize) -> Result<(), AppError> {
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let backup_root = sync_backup_root(&home).join(target_id).join(skill_slug);
-    if !backup_root.exists() {
-        return Ok(());
-    }
-    let mut entries = fs::read_dir(&backup_root)?
+fn prune_sync_backups(
+    archive: &sync_targets::CopyBackup<'_>,
+    current: &Path,
+    keep: usize,
+) -> Result<(), AppError> {
+    let mut entries = fs::read_dir(&archive.root.path)?
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| entry.path() != current && archive.owns(&entry.path()))
         .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.file_name());
     entries.reverse();
-    for entry in entries.into_iter().skip(keep) {
+    for entry in entries.into_iter().skip(keep.saturating_sub(1)) {
+        archive.root.check()?;
         let _ = fs::remove_dir_all(entry.path());
     }
     Ok(())
@@ -4680,8 +4494,10 @@ fn prepare_dir_replacement_from_source(
     fs::create_dir(&payload)?;
     copy_dir_all(source, &payload)?;
     guard.mark_ready()?;
+    let observed = skill_links_fs::Dir::open_root(&parent.canonicalize()?)?.entry(skill_name)?;
     let backup = backup_sync_target(target_id, skill_name, dest, keep)?;
-    let replacement = begin_registered_temp_replacement(guard, dest, &source_hash)?;
+    let replacement =
+        begin_registered_temp_replacement(guard, dest, &source_hash, Some(&observed))?;
     Ok(PreparedSyncReplacement {
         backup,
         replacement: Some(replacement),
@@ -4697,7 +4513,7 @@ fn sync_records_for_skill(
     skill_id: &str,
 ) -> Result<Vec<SkillSyncRecord>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT target_id, target_path, skill_path
+        "SELECT target_id, target_path, skill_path, content_hash
          FROM skill_sync_records
          WHERE skill_id = ?1
          ORDER BY target_id ASC",
@@ -4707,6 +4523,7 @@ fn sync_records_for_skill(
             target_id: row.get(0)?,
             target_path: row.get(1)?,
             skill_path: row.get(2)?,
+            content_hash: row.get(3)?,
         })
     })?;
     let mut records = Vec::new();
@@ -4812,22 +4629,18 @@ fn reconcile_skill_sync(
         return report;
     }
 
-    let source = skill
-        .install_path
-        .as_deref()
-        .map(expand_tilde)
-        .unwrap_or_else(|| skill_destination(settings, &skill.name));
-    if !source.is_dir() {
-        report.failure_count += 1;
-        report.log.push(format!(
-            "source missing for {} at {}",
-            skill.name,
-            path_string(&source)
-        ));
-        return report;
-    }
-
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let source = match skill_links::check_write_roots(conn, &home)
+        .and_then(|_| skill_sources::library_path(conn, skill))
+    {
+        Ok(path) => path,
+        Err(error) => {
+            report.failure_count += 1;
+            report.log.push(format_error_for_log(&skill.name, &error));
+            return report;
+        }
+    };
+
     reconcile_skill_sync_at_home(conn, settings, skill, registry, &home, &source)
 }
 
@@ -4974,21 +4787,22 @@ fn remove_sync_copy(
         .find(|target| target.id == record.target_id && target.path == record.target_path)
         .ok_or_else(|| AppError::new("sync_target_changed", "同步目录已变化，未删除副本。"))?;
     let root = Path::new(&target.path);
-    let destination =
-        checked_sync_destination(&target.id, root, &skill.name, std::slice::from_ref(record))?;
-    if destination != Path::new(&record.skill_path) {
-        return Err(AppError::new(
-            "sync_path_changed",
-            "同步路径不符，未删除副本。",
-        ));
-    }
+    let checked =
+        || checked_sync_destination(&target.id, root, &skill.name, std::slice::from_ref(record));
+    let destination = checked()?;
+    let saved = sync_targets::copy_identity(&destination)?;
     let backup = backup_sync_target(
         &target.id,
         &skill.name,
         &destination,
         settings.sync_backup_keep,
     )?;
-    remove_path(&destination)?;
+    // A missing copy needs only a record cleanup. Never remove a new entry
+    // which appeared at that name while the backup was being prepared.
+    if let Some(path) = &backup {
+        checked()?;
+        sync_targets::clear_backup_source(root, &skill.name, saved, path)?;
+    }
     delete_sync_record(conn, &skill.id, &target.id)?;
     Ok(backup)
 }
@@ -5055,6 +4869,7 @@ fn sync_task_status(report: &SyncReport) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn completed_local_skill_task_status(report: &SyncReport) -> &'static str {
     if report.failure_count > 0 {
         "partial-success"
@@ -5783,6 +5598,14 @@ fn update_settings_with_resources(
         .skill_library_root
         .as_deref()
         .or(request.skills_root.as_deref());
+    if changes_filesystem_roots {
+        let old = settings_from_db(&transaction, false)?;
+        skill_index::check_roots(
+            &transaction,
+            &expand_tilde(requested_library_root.unwrap_or(&old.skill_library_root)),
+            &expand_tilde(request.backup_root.as_deref().unwrap_or(&old.backup_root)),
+        )?;
+    }
     for (kind, raw_path, code, message) in [
         (
             "backupRoot",
@@ -6031,6 +5854,15 @@ async fn check_repositories(
             skipped += 1;
             continue;
         }
+        let epoch =
+            match skill_fetch::binding_epoch(&state.db.lock().expect("db mutex poisoned"), &repo) {
+                Ok(epoch) => epoch,
+                Err(error) => {
+                    log.push(format_error_for_log(&repo.name, &error));
+                    failed += 1;
+                    continue;
+                }
+            };
         let auth = state.github_auth_for_repo(&repo);
         if let Err(error) = auth.usable() {
             let db = state.db.lock().expect("db mutex poisoned");
@@ -6098,6 +5930,16 @@ async fn check_repositories(
                 };
                 let readme_search_text = readme_search_from_zip(&zip);
                 let db = state.db.lock().expect("db mutex poisoned");
+                if let Err(error) = skill_fetch::check_binding(&db, &repo, epoch) {
+                    log.push(format_error_for_log(&repo.name, &error));
+                    failed += 1;
+                    continue;
+                }
+                if repo_id(&remote.owner, &remote.repo, &remote.resolved_ref) != repo.id {
+                    log.push(format!("{}: repository identity changed", repo.name));
+                    failed += 1;
+                    continue;
+                }
                 if let Err(error) = save_repository_with_plugins(
                     &db,
                     &remote,
@@ -6204,233 +6046,12 @@ async fn update_skill_inner(
     mode: SkillActionMode,
     state: State<'_, AppState>,
 ) -> CommandResult<SkillActionOutcome> {
-    let (skill, repo) = {
-        let _filesystem_guard = match state.filesystem_lock.acquire() {
-            Ok(guard) => guard,
-            Err(error) => return Ok(api_err(AppError::from(error))),
-        };
-        let db = state.db.lock().expect("db mutex poisoned");
-        let skill = match load_skill_record(&db, &skill_id_value) {
-            Ok(Some(skill)) => skill,
-            Ok(None) => return Ok(api_err(AppError::new("skill_not_found", "Skill 不存在。"))),
-            Err(error) => return Ok(api_err(error)),
-        };
-        let repo = match load_repository(&db, &skill.repo_id) {
-            Ok(Some(repo)) => repo,
-            Ok(None) => {
-                return Ok(api_err(AppError::new(
-                    "github_not_found",
-                    "来源仓库不存在。",
-                )))
-            }
-            Err(error) => return Ok(api_err(error)),
-        };
-        let settings = match settings_from_db(&db, github_auth_configured(&db)) {
-            Ok(settings) => settings,
-            Err(error) => return Ok(api_err(error)),
-        };
-        if let Err(error) = validate_skill_action_mode(&skill, mode) {
-            return Ok(api_err(error));
-        }
-
-        let dest = skill_destination(&settings, &skill.name);
-        if mode == SkillActionMode::Update {
-            let current_hash = match hash_directory(&dest) {
-                Ok(hash) => hash,
-                Err(error) => return Ok(api_err(error)),
-            };
-            match classify_skill_update_preflight(&skill, &repo.remote_sha, &current_hash) {
-                SkillUpdatePreflight::AlreadyHandled => {
-                    return Ok(match load_ui_skills(&db) {
-                        Ok(skills) => ApiResponse::ok(SkillActionOutcome::Updated { skills }),
-                        Err(error) => api_err(error),
-                    });
-                }
-                SkillUpdatePreflight::Conflict => {
-                    let result = persist_skill_update_conflict(&db, &skill, &repo, &current_hash)
-                        .and_then(|conflict| {
-                            Ok(SkillActionOutcome::Conflict {
-                                skills: load_ui_skills(&db)?,
-                                conflict: Box::new(conflict),
-                            })
-                        });
-                    return Ok(match result {
-                        Ok(outcome) => ApiResponse::ok(outcome),
-                        Err(error) => api_err(error),
-                    });
-                }
-                SkillUpdatePreflight::Proceed => {}
-            }
-        }
-        (skill, repo)
-    };
-
-    let auth = state.github_auth_for_repo(&repo);
-    if let Err(error) = auth.usable() {
-        return Ok(api_err(error));
-    }
-    let zip = match download_zip(
-        state.adapters.github.as_ref(),
-        &repo.owner,
-        &repo.repo,
-        &repo.remote_sha,
-        auth.token(),
-        auth.label(),
+    Ok(
+        match skill_sources::store(&state, &skill_id_value, mode).await {
+            Ok(outcome) => ApiResponse::ok(outcome),
+            Err(error) => api_err(error),
+        },
     )
-    .await
-    {
-        Ok(zip) => zip,
-        Err(error) => return Ok(api_err(error)),
-    };
-    let downloaded_hashes = match skill_hashes_from_zip(&zip, &skill.path) {
-        Ok(hashes) => hashes,
-        Err(error) => return Ok(api_err(error)),
-    };
-    let downloaded_hash = downloaded_hashes.canonical.as_str();
-    if !downloaded_hashes.matches_stored_digest(skill.remote_hash.as_deref()) {
-        return Ok(api_err(AppError::with_details(
-            "skill_remote_hash_mismatch",
-            "下载的 Skill 内容与检测记录不一致，未修改本地文件。",
-            format!(
-                "expected={}; actual={downloaded_hash}",
-                skill.remote_hash.as_deref().unwrap_or("missing")
-            ),
-        )));
-    }
-
-    let _filesystem_guard = match state.filesystem_lock.acquire() {
-        Ok(guard) => guard,
-        Err(error) => return Ok(api_err(AppError::from(error))),
-    };
-    let db = state.db.lock().expect("db mutex poisoned");
-    let result = (|| -> Result<SkillActionOutcome, AppError> {
-        let current_skill = load_skill_record(&db, &skill_id_value)?
-            .ok_or_else(|| AppError::new("skill_not_found", "Skill 不存在。"))?;
-        validate_skill_action_mode(&current_skill, mode)?;
-        let current_repo = load_repository(&db, &current_skill.repo_id)?
-            .ok_or_else(|| AppError::new("github_not_found", "来源仓库不存在。"))?;
-        if current_repo.remote_sha != repo.remote_sha
-            || !downloaded_hashes.matches_stored_digest(current_skill.remote_hash.as_deref())
-        {
-            return Err(AppError::new(
-                "skill_update_target_changed",
-                "Skill 远端目标已变化，请重新执行更新。",
-            ));
-        }
-        let current_settings = settings_from_db(&db, github_auth_configured(&db))?;
-        let current_dest = skill_destination(&current_settings, &current_skill.name);
-        if current_skill.installed && mode == SkillActionMode::Update {
-            let current_hash = hash_directory(&current_dest)?;
-            match classify_skill_update_preflight(
-                &current_skill,
-                &current_repo.remote_sha,
-                &current_hash,
-            ) {
-                SkillUpdatePreflight::AlreadyHandled => {
-                    return Ok(SkillActionOutcome::Updated {
-                        skills: load_ui_skills(&db)?,
-                    });
-                }
-                SkillUpdatePreflight::Conflict => {
-                    let conflict = persist_skill_update_conflict(
-                        &db,
-                        &current_skill,
-                        &current_repo,
-                        &current_hash,
-                    )?;
-                    return Ok(SkillActionOutcome::Conflict {
-                        skills: load_ui_skills(&db)?,
-                        conflict: Box::new(conflict),
-                    });
-                }
-                SkillUpdatePreflight::Proceed => {}
-            }
-        }
-        let prepared = extract_skill_to_registered_temp(
-            &zip,
-            &current_skill.path,
-            &current_dest,
-            &current_skill.name,
-            &state.temp_registry,
-        )?;
-        let replacement =
-            begin_registered_temp_replacement(prepared, &current_dest, downloaded_hash)?;
-        let now = utc_now();
-        commit_replacement_after_database(replacement, || {
-            let transaction = db.unchecked_transaction()?;
-            transaction.execute(
-                "UPDATE skills
-                     SET installed = 1,
-                         status = 'installed-latest',
-                         local_version = remote_version,
-                         installed_hash = ?2,
-                         remote_hash = ?2,
-                         updated_at = ?3,
-                         install_path = ?4,
-                         handled_remote_sha = ?5,
-                         handled_remote_hash = ?6,
-                         deleted_at = NULL,
-                         deleted_path = NULL
-                     WHERE id = ?1",
-                params![
-                    skill_id_value,
-                    downloaded_hash,
-                    now,
-                    path_string(&current_dest),
-                    current_repo.remote_sha,
-                    downloaded_hash
-                ],
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })?;
-        let synced_skill = load_skill_record(&db, &skill_id_value)?
-            .ok_or_else(|| AppError::new("skill_not_found", "Skill 不存在。"))?;
-        let sync_report =
-            reconcile_skill_sync(&db, &current_settings, &synced_skill, &state.temp_registry);
-        let mut task_log = vec![
-            format!("download remote Skill directory {}", current_skill.path),
-            format!("replace local files at {}", path_string(&current_dest)),
-            "record installed_skill_hash".into(),
-        ];
-        task_log.extend(sync_report.log.clone());
-        // The local install/update has already committed successfully. A sync-only
-        // failure is therefore partial success even when every target failed.
-        let task_status = completed_local_skill_task_status(&sync_report);
-        let task_summary = if sync_report.failure_count > 0 {
-            format!(
-                "local Skill updated; sync {}",
-                sync_task_summary(&sync_report)
-            )
-        } else {
-            "local Skill updated".to_string()
-        };
-        let task_id = temp_artifacts::unique_operation_id("skill-update");
-        let task_progress = format!(
-            "{} / {}",
-            sync_report.success_count + 1,
-            sync_report.success_count + sync_report.failure_count + 1
-        );
-        insert_skill_sync_result_task(
-            &db,
-            &task_id,
-            "Update Skill",
-            &current_skill.name,
-            &task_progress,
-            task_status,
-            &task_summary,
-            &task_log,
-            &skill_id_value,
-            sync_report.failure_count > 0,
-        )?;
-        Ok(SkillActionOutcome::Updated {
-            skills: load_ui_skills(&db)?,
-        })
-    })();
-    Ok(match result {
-        Ok(outcome) => ApiResponse::ok(outcome),
-        Err(error) => api_err(error),
-    })
 }
 
 struct SkillRecord {
@@ -6839,10 +6460,10 @@ fn validate_skill_update_confirmation(
 fn finalize_skill_update_conflict(
     conn: &Connection,
     conflict: &SkillUpdateConflict,
-    settings: &AppSettings,
+    _settings: &AppSettings,
     destination: &Path,
     current_local_hash: &str,
-    registry: &TempArtifactRegistry,
+    _registry: &TempArtifactRegistry,
 ) -> Result<SkillActionOutcome, AppError> {
     validate_skill_update_confirmation(conflict, &conflict.remote_sha, current_local_hash)?;
     let skill = load_skill_record(conn, &conflict.skill_id)?
@@ -6869,31 +6490,12 @@ fn finalize_skill_update_conflict(
         "installed-customized"
     };
     let now = utc_now();
-    // Keep the Skill and its waiting-user task in the reachable conflict state
-    // until all filesystem synchronization attempts have returned. A process
-    // interruption during sync can then safely resume from the same conflict.
-    let sync_report = reconcile_skill_sync(conn, settings, &skill, registry);
-    let task_status = if sync_report.failure_count == 0 {
-        "success"
-    } else {
-        "partial-success"
-    };
+    let sync_report = SyncReport::default();
+    let task_status = "success";
     let task_summary = if final_verification_state == "latest" {
-        if sync_report.failure_count == 0 {
-            "已确认为远端最新版本，同步完成".to_string()
-        } else {
-            format!(
-                "已确认为远端最新版本，同步部分成功：{}",
-                sync_task_summary(&sync_report)
-            )
-        }
-    } else if sync_report.failure_count == 0 {
-        "已保留本地定制内容，并完成同步".to_string()
+        "已确认为远端最新版本"
     } else {
-        format!(
-            "已保留本地定制内容，同步部分成功：{}",
-            sync_task_summary(&sync_report)
-        )
+        "已保留本地定制内容"
     };
     let transaction = conn.unchecked_transaction()?;
     transaction.execute(
@@ -6905,6 +6507,7 @@ fn finalize_skill_update_conflict(
              handled_remote_sha = ?4,
              handled_remote_hash = ?5,
              install_path = ?6,
+             library_digest=?8, accepted_digest=scan_digest, library_identity=?9,
              updated_at = ?7,
              deleted_at = NULL,
              deleted_path = NULL
@@ -6916,7 +6519,9 @@ fn finalize_skill_update_conflict(
             conflict.remote_sha,
             conflict.remote_hash,
             path_string(destination),
-            now
+            now,
+            skill_export_tree::read_directory(destination)?.digest(),
+            skill_index::directory_identity(destination)?
         ],
     )?;
     let resolved_rows = transaction.execute(
@@ -6952,7 +6557,7 @@ fn finalize_skill_update_conflict(
                 sync_report.success_count + sync_report.failure_count + 1
             ),
             status: task_status,
-            summary: &task_summary,
+            summary: task_summary,
             completed_at: &now,
             sync_failed: sync_report.failure_count > 0,
         },
@@ -7072,21 +6677,8 @@ async fn verify_skill_update_conflict(
             Err(error) => return Ok(api_err(error)),
         }
     };
-    let auth = state.github_auth_for_repo(&repo);
-    if let Err(error) = auth.usable() {
-        return Ok(api_err(error));
-    }
-    let remote = match fetch_remote_info(
-        state.adapters.github.as_ref(),
-        &repo.owner,
-        &repo.repo,
-        &repo.ref_name,
-        auth.token(),
-        auth.label(),
-    )
-    .await
-    {
-        Ok(remote) => remote,
+    let source_sha = match skill_index::conflict_revision(&state, &repo).await {
+        Ok(sha) => sha,
         Err(error) => return Ok(api_err(error)),
     };
 
@@ -7106,7 +6698,7 @@ async fn verify_skill_update_conflict(
                 "Skill 更新冲突已失效，请重新处理。",
             ));
         }
-        if remote.sha != conflict.remote_sha {
+        if source_sha != conflict.remote_sha {
             return record_skill_update_conflict_verification(&db, &conflict, "stale", None);
         }
         let skill = load_skill_record(&db, &conflict.skill_id)?
@@ -7114,6 +6706,7 @@ async fn verify_skill_update_conflict(
         let current_repo = load_repository(&db, &skill.repo_id)?
             .ok_or_else(|| AppError::new("github_not_found", "来源仓库不存在。"))?;
         if current_repo.remote_sha != conflict.remote_sha
+            || !skill_sources::matches_conflict_source(&db, &skill, &repo)?
             || skill.remote_hash.as_deref() != Some(conflict.remote_hash.as_str())
         {
             return record_skill_update_conflict_verification(&db, &conflict, "stale", None);
@@ -7121,7 +6714,7 @@ async fn verify_skill_update_conflict(
         let dest = resolve_skill_folder_path(&db, &conflict.skill_id)?;
         let current_hash = hash_directory(&dest)?;
         let verification_state =
-            classify_skill_update_conflict(&conflict, &remote.sha, &current_hash);
+            classify_skill_update_conflict(&conflict, &source_sha, &current_hash);
         record_skill_update_conflict_verification(
             &db,
             &conflict,
@@ -7184,21 +6777,8 @@ async fn confirm_skill_update_conflict(
             Err(error) => return Ok(api_err(error)),
         }
     };
-    let auth = state.github_auth_for_repo(&repo);
-    if let Err(error) = auth.usable() {
-        return Ok(api_err(error));
-    }
-    let remote = match fetch_remote_info(
-        state.adapters.github.as_ref(),
-        &repo.owner,
-        &repo.repo,
-        &repo.ref_name,
-        auth.token(),
-        auth.label(),
-    )
-    .await
-    {
-        Ok(remote) => remote,
+    let source_sha = match skill_index::conflict_revision(&state, &repo).await {
+        Ok(sha) => sha,
         Err(error) => return Ok(api_err(error)),
     };
 
@@ -7222,8 +6802,9 @@ async fn confirm_skill_update_conflict(
             .ok_or_else(|| AppError::new("skill_not_found", "Skill 不存在。"))?;
         let current_repo = load_repository(&db, &skill.repo_id)?
             .ok_or_else(|| AppError::new("github_not_found", "来源仓库不存在。"))?;
-        if remote.sha != conflict.remote_sha
+        if source_sha != conflict.remote_sha
             || current_repo.remote_sha != conflict.remote_sha
+            || !skill_sources::matches_conflict_source(&db, &skill, &repo)?
             || skill.remote_hash.as_deref() != Some(conflict.remote_hash.as_str())
         {
             let stale = record_skill_update_conflict_verification(&db, &conflict, "stale", None)?;
@@ -7235,7 +6816,7 @@ async fn confirm_skill_update_conflict(
         let settings = settings_from_db(&db, github_auth_configured(&db))?;
         let dest = resolve_skill_folder_path(&db, &conflict.skill_id)?;
         let current_hash = hash_directory(&dest)?;
-        validate_skill_update_confirmation(&conflict, &remote.sha, &current_hash)?;
+        validate_skill_update_confirmation(&conflict, &source_sha, &current_hash)?;
         finalize_skill_update_conflict(
             &db,
             &conflict,
@@ -7533,39 +7114,53 @@ fn delete_skill(
             ));
         }
         let settings = settings_from_db(&db, github_auth_configured(&db))?;
-        let source = skill
-            .install_path
-            .as_deref()
-            .map(expand_tilde)
-            .unwrap_or_else(|| skill_destination(&settings, &skill.name));
+        skill_links::ensure_unlinked(&db, Some(&skill.id))?;
+        let source = skill_sources::library_path(&db, &skill)?;
+        skill_index::check_scan_aliases(&db, &source, &skill.id)?;
+        let digest = skill_export_tree::read_directory(&source)?.digest();
         let sync_report = remove_all_sync_targets_for_skill(&db, &settings, &skill);
+        if sync_report.failure_count > 0 {
+            return Err(AppError::new(
+                "skill_cleanup_failed",
+                "部分工具副本无法安全清理，主库文件已保留。",
+            ));
+        }
         let deleted_path = move_skill_to_deleted(&source, &state.data_dir, &skill.name)?;
         let now = utc_now();
-        if skill.source_type == "installed_local" {
-            db.execute(
-                "UPDATE skills
+        skill_index::finish_move(&db, &source, &deleted_path, &digest, |tx| {
+            tx.execute(
+                "UPDATE skills SET installed=0,status='source-unavailable',install_path=NULL,
+                    library_identity=NULL,library_digest=NULL,installed_hash=NULL
+                 WHERE id<>?1 AND source_type='installed_local' AND installed=1 AND install_path=?2",
+                params![skill.id,path_string(&source)],
+            )?;
+            if skill.source_type == "installed_local" {
+                tx.execute(
+                    "UPDATE skills
                  SET deleted_at = ?2,
                      deleted_path = ?3,
                      installed = 0,
                      status = 'source-unavailable',
                      updated_at = ?2
-                 WHERE id = ?1",
-                params![skill.id, now, path_string(&deleted_path)],
-            )?;
-        } else {
-            db.execute(
+                 WHERE id = ?1 AND installed=1",
+                    params![skill.id, now, path_string(&deleted_path)],
+                )
+                .map_err(AppError::from)
+            } else {
+                tx.execute(
                 "UPDATE skills
-                 SET installed = 0,
+                 SET installed = 0, removed_from_library=1,library_identity=NULL,library_digest=NULL,
                      status = 'not-installed',
                      local_version = NULL,
                      installed_hash = NULL,
                      install_path = NULL,
                      deleted_at = NULL,
                      updated_at = ?2
-                 WHERE id = ?1",
+                 WHERE id = ?1 AND installed=1",
                 params![skill.id, now],
-            )?;
-        }
+            ).map_err(AppError::from)
+            }
+        })?;
         let mut task_log = vec![format!(
             "move {} -> {}",
             path_string(&source),
@@ -7649,49 +7244,27 @@ fn restore_skill(
             .as_deref()
             .map(expand_tilde)
             .ok_or_else(|| AppError::new("deleted_skill_missing", "缺少已删除备份路径。"))?;
-        if !source.is_dir() {
-            return Err(AppError::with_details(
+        skill_export_tree::validate_name(&name)?;
+        if source.parent() != Some(state.data_dir.join("deleted-skills").as_path())
+            || destination != skill_links::library_root(&db)?.join(&name)
+        {
+            return Err(AppError::new(
                 "deleted_skill_missing",
-                "已删除 Skill 备份目录不存在。",
-                path_string(&source),
+                "恢复路径不属于当前主库。",
             ));
         }
-        if destination.exists() {
-            return Err(AppError::with_details(
-                "local_skill_modified",
-                "原安装路径已存在，未执行恢复。",
-                path_string(&destination),
-            ));
-        }
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        match fs::rename(&source, &destination) {
-            Ok(()) => {}
-            Err(_) => {
-                copy_dir_all(&source, &destination)?;
-                fs::remove_dir_all(&source)?;
-            }
-        }
-        let hash = hash_directory(&destination)?;
+        let digest = skill_export_tree::read_directory(&source)?.digest();
+        skill_index::move_library_tree(&source, &destination)?;
         let now = utc_now();
-        db.execute(
-            "UPDATE skills
-             SET installed = 1,
-                 status = 'installed-latest',
-                 local_version = remote_version,
-                 installed_hash = ?2,
-                 deleted_at = NULL,
-                 deleted_path = NULL,
-                 updated_at = ?3
-             WHERE id = ?1",
-            params![id, hash, now],
-        )?;
-        let settings = settings_from_db(&db, github_auth_configured(&db))?;
-        let restored_skill = load_skill_record(&db, &id)?
-            .ok_or_else(|| AppError::new("skill_not_found", "Skill 不存在。"))?;
-        let sync_report =
-            reconcile_skill_sync(&db, &settings, &restored_skill, &state.temp_registry);
+        skill_index::finish_move(&db, &source, &destination, &digest, |tx| {
+            Ok(tx.execute(
+                "UPDATE skills SET installed=1, status='installed-latest',local_version=remote_version,
+                   installed_hash=?2, library_identity=?4,library_digest=?5,deleted_at=NULL,
+                   deleted_path=NULL,updated_at=?3 WHERE id=?1 AND deleted_at IS NOT NULL",
+                params![id, hash_directory(&destination)?, now, skill_index::directory_identity(&destination)?,digest],
+            )?)
+        })?;
+        let sync_report = SyncReport::default();
         let mut task_log = vec![
             format!(
                 "restore {} -> {}",
@@ -7917,6 +7490,7 @@ fn update_skill_sync_targets(
 fn remove_repository(id: String, state: State<'_, AppState>) -> ApiResponse<Vec<UiRepository>> {
     let db = state.db.lock().expect("db mutex poisoned");
     let result = (|| -> Result<Vec<UiRepository>, AppError> {
+        skill_index::protect_repository(&db, &id)?;
         db.execute("DELETE FROM repositories WHERE id = ?1", params![id])?;
         load_ui_repositories(&db)
     })();
@@ -8425,6 +7999,23 @@ fn merge_migration_package_rows(
     }
 
     for repo in &package.repositories {
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE id=?1 AND
+              (owner<>?2 OR repo<>?3 OR ref_name<>?4 OR source_type<>?5))",
+            params![
+                repo.id,
+                repo.owner,
+                repo.repo,
+                repo.ref_name,
+                repo.source_type
+            ],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(AppError::new(
+                "skill_source_collision",
+                "导入仓库身份与本机记录不一致。",
+            ));
+        }
         conn.execute(
             "INSERT INTO repositories
              (id, name, owner, repo, ref_name, repo_type, skills_count, remote_sha,
@@ -8451,8 +8042,8 @@ fn merge_migration_package_rows(
               backup_path = excluded.backup_path,
               snapshot_time = excluded.snapshot_time,
               source_type = excluded.source_type,
-              local_path = excluded.local_path,
-              github_account_id = excluded.github_account_id,
+              local_path = repositories.local_path,
+              github_account_id = repositories.github_account_id,
               canonical_name = excluded.canonical_name,
               error = excluded.error,
               readme_search_text = excluded.readme_search_text,
@@ -8488,6 +8079,18 @@ fn merge_migration_package_rows(
     }
 
     for transported_skill in &package.skills {
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM skills WHERE id=?1 AND deleted_path IS NOT NULL)",
+            [&transported_skill.id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            continue;
+        }
+        if conn.query_row("SELECT EXISTS(SELECT 1 FROM skills WHERE id=?1 AND
+              (repo_id<>?2 OR path<>?3 OR ref_name<>?4 OR source_type<>?5 OR (installed=1 AND name<>?6)))",
+              params![transported_skill.id,transported_skill.repo_id,transported_skill.path,transported_skill.ref_name,transported_skill.source_type,transported_skill.name],|row|row.get::<_,bool>(0))?{
+            return Err(AppError::new("skill_source_collision","导入记录与本机技能的原始来源不一致。"));
+        }
         let skill = normalize_skill_for_migration_transport(transported_skill.clone());
         conn.execute(
             "INSERT INTO skills
@@ -10160,6 +9763,14 @@ pub fn run(start: agent::Start) {
             repository_backups::update_repository_backup_enabled,
             remove_repository,
             list_skills,
+            skill_links::list_skill_links,
+            skill_links::set_skill_link,
+            skill_conversion::preview_skill_conversion,
+            skill_conversion::apply_skill_conversion,
+            skill_projects::list_skill_folders,
+            skill_projects::save_skill_folder,
+            skill_export::export_skill_folder,
+            skill_export::skill_operation_status,
             list_plugins,
             update_item_note,
             get_plugin_detail,

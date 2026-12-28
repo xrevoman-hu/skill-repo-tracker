@@ -127,7 +127,7 @@ fn skill_zip_content_hash_matches_extracted_directory_hash() {
     let registry = TempArtifactRegistry::open(&root.path().join("registry.sqlite")).unwrap();
     let prepared =
         extract_skill_to_registered_temp(&zip, "skills/demo", &dest, "demo", &registry).unwrap();
-    begin_registered_temp_replacement(prepared, &dest, &scans[0].content_hash)
+    begin_registered_temp_replacement(prepared, &dest, &scans[0].content_hash, None)
         .unwrap()
         .commit()
         .unwrap();
@@ -164,10 +164,11 @@ fn registered_zip_extract_replaces_atomically_and_rejects_archive_escape() {
     )
     .unwrap();
     let registered_container = prepared.path().to_path_buf();
-    let installed_hash = begin_registered_temp_replacement(prepared, &destination, &expected_hash)
-        .unwrap()
-        .commit()
-        .unwrap();
+    let installed_hash =
+        begin_registered_temp_replacement(prepared, &destination, &expected_hash, None)
+            .unwrap()
+            .commit()
+            .unwrap();
 
     assert!(destination.join("SKILL.md").is_file());
     assert!(destination.join("assets/prompt.md").is_file());
@@ -225,7 +226,7 @@ fn pending_replacement_rolls_back_files_when_main_database_commit_fails() {
     .unwrap();
     let temp_path = prepared.path().to_path_buf();
     let pending =
-        begin_registered_temp_replacement(prepared, &destination, &expected_hash).unwrap();
+        begin_registered_temp_replacement(prepared, &destination, &expected_hash, None).unwrap();
 
     let error = commit_replacement_after_database(pending, || {
         let transaction = conn.unchecked_transaction()?;
@@ -271,7 +272,7 @@ fn dropped_pending_replacement_preserves_registry_and_recovery_materials() {
     .unwrap();
     let temp_path = prepared.path().to_path_buf();
     let pending =
-        begin_registered_temp_replacement(prepared, &destination, &expected_hash).unwrap();
+        begin_registered_temp_replacement(prepared, &destination, &expected_hash, None).unwrap();
 
     drop(pending);
 
@@ -372,7 +373,7 @@ fn uses_skill_repo_tracker_default_library_root() {
 }
 
 #[test]
-fn migrates_legacy_auto_sync_targets_to_claude_and_codex() {
+fn legacy_auto_detection_never_authorizes_library_links() {
     let home = tempfile::tempdir().unwrap();
     let conn = Connection::open_in_memory().unwrap();
     migrate(&conn).unwrap();
@@ -382,10 +383,7 @@ fn migrates_legacy_auto_sync_targets_to_claude_and_codex() {
 
     migrate_default_sync_targets(&conn, home.path()).unwrap();
 
-    assert_eq!(
-        sync_targets_from_db(&conn).unwrap(),
-        vec!["claude".to_string(), "codex".to_string()]
-    );
+    assert_eq!(sync_targets_from_db(&conn).unwrap(), Vec::<String>::new());
     assert_eq!(
         get_setting(&conn, "default_sync_targets_v111").unwrap(),
         Some("true".to_string())
@@ -402,10 +400,7 @@ fn preserves_explicit_sync_targets_during_v111_migration() {
 
     migrate_default_sync_targets(&conn, home.path()).unwrap();
 
-    assert_eq!(
-        sync_targets_from_db(&conn).unwrap(),
-        vec!["claude".to_string()]
-    );
+    assert_eq!(sync_targets_from_db(&conn).unwrap(), Vec::<String>::new());
     assert_eq!(
         get_setting(&conn, "default_sync_targets")
             .unwrap()
@@ -427,7 +422,9 @@ fn retired_gemini_never_enables_a_replacement_or_becomes_an_empty_write() {
     assert!(validate_sync_targets(&["codex".into(), "unknown".into()]).is_err());
     assert!(validate_sync_targets(&[]).is_ok());
     assert!(validate_sync_targets(&["antigravity".into()]).is_ok());
-    assert_eq!(default_sync_target_ids(), ["claude", "codex"]);
+    assert!(default_sync_target_ids().is_empty());
+    assert!(validate_sync_targets(&["codex".into()]).is_err());
+    assert!(validate_sync_targets(&["claude".into()]).is_err());
 }
 
 #[test]
@@ -599,7 +596,7 @@ fn remote_check_skips_local_repositories() {
 }
 
 #[test]
-fn copies_legacy_skills_root_to_independent_library() {
+fn legacy_tool_root_stays_in_place_until_review() {
     let home = tempfile::tempdir().unwrap();
     let conn = Connection::open_in_memory().unwrap();
     migrate(&conn).unwrap();
@@ -646,8 +643,8 @@ fn copies_legacy_skills_root_to_independent_library() {
         Some(path_string(&target_root))
     );
     assert!(legacy_skill.exists());
-    assert!(target_root.join("demo-skill").join("SKILL.md").exists());
-    let expected_install_path = path_string(&target_root.join("demo-skill"));
+    assert!(!target_root.join("demo-skill").join("SKILL.md").exists());
+    let expected_install_path = path_string(&legacy_skill);
     assert_eq!(
         load_ui_skills(&conn).unwrap()[0].install_path.as_deref(),
         Some(expected_install_path.as_str())
@@ -2006,13 +2003,18 @@ fn repository_list_returns_all_53_rows_in_stable_order() {
 fn moves_deleted_skill_to_app_data_backup() {
     let source_root = tempfile::tempdir().unwrap();
     let data_root = tempfile::tempdir().unwrap();
-    let skill_dir = source_root.path().join("demo-skill");
+    let skill_dir = source_root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("demo-skill");
     fs::create_dir_all(&skill_dir).unwrap();
     fs::write(skill_dir.join("SKILL.md"), "name: demo-skill").unwrap();
-    let deleted_path = move_skill_to_deleted(&skill_dir, data_root.path(), "demo-skill").unwrap();
+    let data = data_root.path().canonicalize().unwrap();
+    let deleted_path = move_skill_to_deleted(&skill_dir, &data, "demo-skill").unwrap();
     assert!(!skill_dir.exists());
     assert!(deleted_path.join("SKILL.md").exists());
-    assert!(deleted_path.starts_with(data_root.path().join("deleted-skills")));
+    assert!(deleted_path.starts_with(data.join("deleted-skills")));
 }
 
 #[test]
@@ -2022,11 +2024,11 @@ fn resolves_inherited_and_custom_sync_targets() {
 
     assert_eq!(
         resolve_skill_sync_targets("inherit", &custom, &defaults),
-        defaults
+        vec!["antigravity".to_owned()]
     );
     assert_eq!(
         resolve_skill_sync_targets("custom", &custom, &defaults),
-        vec!["claude".to_string()]
+        Vec::<String>::new()
     );
     assert!(resolve_skill_sync_targets("custom", &[], &defaults).is_empty());
 }
@@ -2053,13 +2055,16 @@ fn settings_preserve_previous_and_current_library_roots_for_temp_cleanup() {
     assert!(cleanup_roots.contains(&previous));
     assert!(cleanup_roots.contains(&current));
     for target in sync_target_specs(home.path()) {
-        assert!(cleanup_roots.contains(&target.path));
+        assert_eq!(
+            cleanup_roots.contains(&target.path),
+            !matches!(target.id, "codex" | "claude")
+        );
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn cleanup_allowlist_preserves_a_symlinked_sync_root_for_safe_rejection() {
+fn cleanup_excludes_old_tool_roots_and_redirected_copy_roots() {
     use std::{ffi::CString, os::unix::ffi::OsStrExt, os::unix::fs::symlink, time::Duration};
 
     fn set_mtime(path: &Path, modified: SystemTime) {
@@ -2101,8 +2106,13 @@ fn cleanup_allowlist_preserves_a_symlinked_sync_root_for_safe_rejection() {
     );
     let registry = TempArtifactRegistry::open(&data_dir.path().join("registry.sqlite")).unwrap();
 
+    let copy = home.path().join(".hermes/skills");
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    symlink(&external, &copy).unwrap();
+    remember_skill_library_roots(&conn, [&configured, &external]).unwrap();
     let roots = temp_artifact_cleanup_roots(&conn, home.path()).unwrap();
-    assert!(roots.contains(&configured));
+    assert!(!roots.contains(&configured));
+    assert!(!roots.contains(&copy));
     assert!(!roots.contains(&external.canonicalize().unwrap()));
 
     let report =
@@ -4526,7 +4536,7 @@ impl LegacyHashFixture {
             ),
         ]);
         let sandbox = tempfile::tempdir().unwrap();
-        let library = sandbox.path().join("skill-library");
+        let library = sandbox.path().canonicalize().unwrap().join("skill-library");
         let destination = library.join("legacy-compatible");
         fs::create_dir_all(&destination).unwrap();
         fs::write(destination.join("SKILL.md"), config.local_skill_md).unwrap();
@@ -5182,4 +5192,385 @@ fn check_repositories_preserves_a_pending_conflict_when_only_hash_encoding_chang
         fs::read(destination.join("SKILL.md")).unwrap(),
         LEGACY_HASH_CONFLICT_SKILL_MD
     );
+}
+
+// Frozen pre-v3 archive extraction fixtures for replacement rollback tests.
+fn normalized_skill_zip_path(skill_path: &str) -> Result<PathBuf, AppError> {
+    if skill_path == "." || skill_path.trim().is_empty() {
+        return Ok(PathBuf::new());
+    }
+    if skill_path.contains(['\\', '\0']) {
+        return Err(AppError::with_details(
+            "zip_path_unsafe",
+            "Skill ZIP 内路径不安全，已停止安装。",
+            skill_path,
+        ));
+    }
+    let path = Path::new(skill_path.trim_matches('/'));
+    if path.as_os_str().is_empty()
+        || !path
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(AppError::with_details(
+            "zip_path_unsafe",
+            "Skill ZIP 内路径不安全，已停止安装。",
+            skill_path,
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn extract_skill_to_registered_temp(
+    bytes: &[u8],
+    skill_path: &str,
+    destination: &Path,
+    skill_name: &str,
+    registry: &TempArtifactRegistry,
+) -> Result<TempArtifactGuard, AppError> {
+    validate_skill_directory_name(skill_name).map_err(|details| {
+        AppError::with_details(
+            "skill_name_unsafe",
+            "Skill 名称不能作为安全目录名。",
+            details,
+        )
+    })?;
+    let parent = destination.parent().ok_or_else(|| {
+        AppError::with_details(
+            "filesystem_error",
+            "Skill 安装目录缺少父目录。",
+            path_string(destination),
+        )
+    })?;
+    let requested_path = normalized_skill_zip_path(skill_path)?;
+    let mut guard = TempArtifactGuard::create(
+        registry.clone(),
+        parent,
+        destination,
+        skill_name,
+        TempArtifactKind::Install,
+    )?;
+    let payload = guard.payload_path();
+    fs::create_dir(&payload)?;
+
+    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+    let mut extracted_files = 0_usize;
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index)?;
+        let raw_name = file.name()?.into_owned();
+        let enclosed = file.enclosed_name().ok_or_else(|| {
+            AppError::with_details(
+                "zip_path_unsafe",
+                "Skill ZIP 包含越界路径，已停止安装。",
+                &raw_name,
+            )
+        })?;
+        let mut components = enclosed.components();
+        let Some(std::path::Component::Normal(_archive_root)) = components.next() else {
+            return Err(AppError::with_details(
+                "zip_path_unsafe",
+                "Skill ZIP 顶层路径无效，已停止安装。",
+                &raw_name,
+            ));
+        };
+        let archive_relative = components.as_path();
+        let output_relative = if requested_path.as_os_str().is_empty() {
+            archive_relative
+        } else {
+            let Ok(relative) = archive_relative.strip_prefix(&requested_path) else {
+                continue;
+            };
+            relative
+        };
+        if output_relative.as_os_str().is_empty() {
+            continue;
+        }
+        if !output_relative
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(AppError::with_details(
+                "zip_path_unsafe",
+                "Skill ZIP 输出路径不安全，已停止安装。",
+                output_relative.to_string_lossy(),
+            ));
+        }
+        let output_path = payload.join(output_relative);
+        if !output_path.starts_with(&payload) {
+            return Err(AppError::with_details(
+                "zip_path_unsafe",
+                "Skill ZIP 输出路径越界，已停止安装。",
+                output_path.to_string_lossy(),
+            ));
+        }
+        if file.is_dir() {
+            fs::create_dir_all(&output_path)?;
+        } else {
+            if let Some(parent) = output_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut output = fs::File::create(&output_path)?;
+            std::io::copy(&mut file, &mut output)?;
+            extracted_files += 1;
+        }
+    }
+    if extracted_files == 0 {
+        return Err(AppError::new(
+            "skill_archive_empty",
+            "ZIP 中未找到可安装的 Skill 文件。",
+        ));
+    }
+    guard.mark_ready()?;
+    Ok(guard)
+}
+
+#[test]
+fn distribution_upgrade_preserves_wal_and_is_idempotent() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let path = sandbox.path().join("old.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    migrate_legacy_schema(&db).unwrap();
+    set_setting(&db, "user-note", "pre-upgrade").unwrap();
+    skill_index::snapshot_before_upgrade(&db, &path).unwrap();
+    let backups = || {
+        fs::read_dir(sandbox.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("before-skill-projects")
+            })
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
+    };
+    let saved = backups();
+    assert_eq!(saved.len(), 1);
+    migrate(&db).unwrap();
+    set_setting(&db, "user-note", "after").unwrap();
+    let copy = Connection::open(&saved[0]).unwrap();
+    assert_eq!(
+        get_setting(&copy, "user-note").unwrap().unwrap(),
+        "pre-upgrade"
+    );
+    assert!(copy.prepare("SELECT * FROM skill_folders").is_err());
+    drop(copy);
+    let remote = remote_for_skill_sync_status();
+    let scans = sync_status_scan("v1", "original");
+    save_repository_with_account(&db, &remote, &scans, None, "").unwrap();
+    let instance = || {
+        db.query_row("SELECT instance_id FROM skills", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap()
+    };
+    let before = instance();
+    assert_eq!(before.len(), 32);
+    skill_index::snapshot_before_upgrade(&db, &path).unwrap();
+    migrate(&db).unwrap();
+    assert_eq!(backups(), saved);
+    assert_eq!(instance(), before);
+    db.execute(
+        "INSERT INTO schema_migrations VALUES(4,'future','later')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        skill_index::snapshot_before_upgrade(&db, &path)
+            .unwrap_err()
+            .code,
+        "schema_migration_history_conflict"
+    );
+    assert_eq!(backups(), saved);
+}
+
+#[test]
+fn distribution_reopen_rejects_incomplete_schema_before_writing() {
+    let db = Connection::open_in_memory().unwrap();
+    migrate(&db).unwrap();
+    let remote = remote_for_skill_sync_status();
+    let scans = sync_status_scan("v1", "original");
+    save_repository_with_account(&db, &remote, &scans, None, "").unwrap();
+    for damage in [
+        "DROP TRIGGER assign_skill_instance",
+        "DROP TRIGGER skill_binding_changed",
+        "DROP TABLE skill_export_receipts",
+        "ALTER TABLE repositories RENAME COLUMN verified_at TO wrong",
+        "DROP INDEX skill_instance_id; CREATE INDEX skill_instance_id ON skills(instance_id)",
+        "DROP INDEX skill_instance_id; CREATE UNIQUE INDEX skill_instance_id ON skills(id)",
+        "DROP INDEX skill_link_one_pending",
+        "UPDATE skills SET instance_id=NULL",
+        "UPDATE skills SET instance_id=''",
+    ] {
+        db.execute_batch("SAVEPOINT damage").unwrap();
+        db.execute_batch(damage).unwrap();
+        let writes = db.total_changes();
+        assert_eq!(
+            migrate(&db).expect_err(damage).code,
+            "skill_schema_incomplete",
+            "{damage}"
+        );
+        assert_eq!(db.total_changes(), writes, "{damage}");
+        db.execute_batch("ROLLBACK TO damage; RELEASE damage")
+            .unwrap();
+    }
+    migrate(&db).unwrap();
+}
+
+#[test]
+fn distribution_upgrade_rolls_back_when_an_existing_link_table_is_incompatible() {
+    let db = Connection::open_in_memory().unwrap();
+    migrate_legacy_schema(&db).unwrap();
+    db.execute_batch(
+        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT UNIQUE, applied_at TEXT);
+         INSERT INTO schema_migrations VALUES (1,'legacy-v1.2.2-baseline','first'),
+                                              (2,'repository-backup-preference','second');
+         ALTER TABLE repositories ADD COLUMN backup_enabled INTEGER NOT NULL DEFAULT 1;
+         CREATE TABLE managed_skill_links(old_key TEXT);
+         INSERT INTO managed_skill_links VALUES ('preserve');",
+    )
+    .unwrap();
+    assert_eq!(migrate(&db).unwrap_err().code, "skill_schema_incomplete");
+    assert!(db.is_autocommit());
+    let intact: bool = db
+        .query_row(
+            "SELECT (SELECT max(version) FROM schema_migrations)=2
+                AND (SELECT old_key FROM managed_skill_links)='preserve'
+                AND NOT EXISTS(SELECT 1 FROM pragma_table_info('skills') WHERE name='instance_id')
+                AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='skill_folders')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(intact);
+}
+
+#[test]
+fn source_account_changes_invalidate_the_scan_and_path_aliases_cannot_merge() {
+    let db = Connection::open_in_memory().unwrap();
+    migrate(&db).unwrap();
+    let remote = remote_for_skill_sync_status();
+    let mut scans = sync_status_scan("v1", "original");
+    let id = save_repository_with_account(&db, &remote, &scans, None, "").unwrap();
+    let first = db
+        .query_row("SELECT instance_id FROM skills", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap();
+    scans[0].path = "skills__demo-skill".into();
+    assert_eq!(
+        sync_skills(&db, &remote, &id, &scans).unwrap_err().code,
+        "skill_source_collision"
+    );
+    db.execute("UPDATE repositories SET github_account_id='other'", [])
+        .unwrap();
+    db.execute("UPDATE repositories SET github_account_id=NULL", [])
+        .unwrap();
+    let retained: bool = db.query_row(
+        "SELECT instance_id=?1 AND path='skills/demo-skill' AND scan_sha IS NULL AND verified_sha IS NULL
+          AND binding_invalid=1 AND account_epoch=2 FROM skills JOIN repositories ON skills.repo_id=repositories.id",
+        [first], |r| r.get(0)).unwrap();
+    assert!(retained);
+}
+
+#[test]
+fn local_rescan_updates_library_only_after_an_explicit_action() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let home = sandbox.path().canonicalize().unwrap();
+    skill_links::with_test_home(&home, || {
+        let mut fixture = LegacyHashFixture::new(LegacyHashScenario::CompatibleUpdate);
+        let state = fixture.take_state();
+        let root = home.join("local-repo");
+        let library = home.join("library");
+        let upstream = root.join("tool");
+        fs::create_dir_all(&upstream).unwrap();
+        let scan = |content: &str| {
+            fs::write(upstream.join("SKILL.md"), content).unwrap();
+            let db = state.db.lock().unwrap();
+            set_setting(&db, "skill_library_root", path_string(&library)).unwrap();
+            set_setting(&db, "backup_root", path_string(&home.join("backups"))).unwrap();
+            let entries = scan_skills_from_directory(&root, "local-repo").unwrap();
+            let id = save_local_repository(&db, &root, &entries, false).unwrap();
+            skill_id(&id, "tool")
+        };
+        let id = scan("# shared\nfirst");
+        let apply = |mode| tauri::async_runtime::block_on(skill_sources::store(&state, &id, mode));
+        assert!(!library.exists());
+        apply(SkillActionMode::Install).unwrap();
+        let saved = library.join("shared/SKILL.md");
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "# shared\nfirst");
+        assert!(!home.join(".codex").exists());
+        assert!(!home.join(".claude").exists());
+        assert_eq!(scan("# shared\nsecond"), id);
+        let status = || {
+            load_skill_record(&state.db.lock().unwrap(), &id)
+                .unwrap()
+                .unwrap()
+                .status
+        };
+        assert_eq!(status(), "update-available");
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "# shared\nfirst");
+        apply(SkillActionMode::Update).unwrap();
+        assert_eq!(status(), "installed-latest");
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "# shared\nsecond");
+        fs::write(&saved, "# shared\nmy change").unwrap();
+        scan("# renamed\nthird");
+        let SkillActionOutcome::Conflict { conflict, .. } = apply(SkillActionMode::Update).unwrap()
+        else {
+            panic!("both copies changed")
+        };
+        let repo = {
+            let db = state.db.lock().unwrap();
+            let row = load_skill_record(&db, &id).unwrap().unwrap();
+            assert_eq!(row.name, "shared");
+            let repo = load_repository(&db, &row.repo_id).unwrap().unwrap();
+            assert!(skill_sources::matches_conflict_source(&db, &row, &repo).unwrap());
+            fs::write(upstream.join("SKILL.md"), "changed again").unwrap();
+            assert!(!skill_sources::matches_conflict_source(&db, &row, &repo).unwrap());
+            repo
+        };
+        let revision =
+            tauri::async_runtime::block_on(skill_index::conflict_revision(&state, &repo)).unwrap();
+        assert_eq!(revision, conflict.remote_sha);
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "# shared\nmy change");
+    });
+}
+
+#[test]
+fn move_failure_restores_the_observed_files_and_rolls_back_the_index() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let home = sandbox.path().canonicalize().unwrap();
+    let from = home.join("alpha");
+    let to = home.join("recovery/alpha");
+    fs::create_dir_all(&from).unwrap();
+    fs::write(from.join("SKILL.md"), b"retained").unwrap();
+    let db = Connection::open_in_memory().unwrap();
+    migrate(&db).unwrap();
+    let digest = skill_export_tree::read_directory(&from).unwrap().digest();
+    skill_index::move_library_tree(&from, &to).unwrap();
+    let result = skill_index::finish_move(&db, &from, &to, &digest, |tx| {
+        set_setting(tx, "move-status", "changed")?;
+        Err(AppError::new("injected", "example"))
+    });
+    assert_eq!(result.unwrap_err().code, "injected");
+    assert!(get_setting(&db, "move-status").unwrap().is_none());
+    assert_eq!(fs::read(from.join("SKILL.md")).unwrap(), b"retained");
+    assert!(!to.exists());
+    fs::create_dir_all(&to).unwrap();
+    assert!(skill_index::move_registered(&from, &to).is_err());
+    assert!(to.is_dir());
+    assert_eq!(fs::read(from.join("SKILL.md")).unwrap(), b"retained");
+}
+
+#[test]
+fn archive_scan_does_not_promote_a_suffix_match_to_a_root_skill() {
+    let archive = zip_with_files(&[
+        ("fixture/NOTSKILL.md", b"# not a skill"),
+        ("fixture/item/SKILL.md", b"# item"),
+    ]);
+    let items = scan_skills_from_zip(&archive, "fixture").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, "item");
 }

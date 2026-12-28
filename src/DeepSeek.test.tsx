@@ -323,50 +323,57 @@ describe("DeepSeek note review", () => {
 
   it("routes each tab through AppService and shares repository changes with GitHub", async () => {
     const service = mockService();
-    const desktop = Object.assign(new TauriAppService(), { deepSeek: service });
-    const snapshot = await new DemoAppService().bootstrap();
+    const demo = new DemoAppService();
+    const desktop = Object.assign(new TauriAppService(), { deepSeek: service, skillDistribution: demo.skillDistribution });
+    const snapshot = await demo.bootstrap();
     snapshot.workspace.repositories = snapshot.workspace.repositories.filter((item) => item.id === "cookbook");
     snapshot.workspace.skills = snapshot.workspace.skills.slice(0, 1);
     vi.spyOn(desktop, "bootstrap").mockResolvedValue(snapshot);
     window.history.replaceState(null, "", "/?tab=github&lang=zh");
     render(<App appService={desktop} />);
+    async function openNotesDialog(trigger: string) {
+      fireEvent.click(await screen.findByText(trigger, { selector: "button" }));
+      return within(await screen.findByRole("dialog"));
+    }
+    async function generate(notes: Awaited<ReturnType<typeof openNotesDialog>>) {
+      const send = notes.getByRole("button", { name: "发送并生成 1 条" });
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
+    }
     await screen.findByText("example-org/reference-cookbook");
-    fireEvent.click(button("AI 批量补空"));
-    await waitFor(() => expect(button("发送并生成 1 条")).toBeEnabled());
-    fireEvent.click(button("发送并生成 1 条"));
-    const commit = await screen.findByRole("button", { name: "确认写入 1 条" });
+    const github = await openNotesDialog("AI 批量补空");
+    await generate(github);
+    const commit = await github.findByRole("button", { name: "确认写入 1 条" });
     fireEvent.keyDown(commit, { key: "Escape", isComposing: true });
     expect(commit).toBeInTheDocument();
     const unload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
     fireEvent.click(commit);
-    await screen.findByText(/本轮已保存/);
+    await github.findByText(/本轮已保存/);
     expect(service.deepSeekNotes).toHaveBeenCalledWith([{
       target: "githubRepository", accountId: "github:demo", fullName: "example-org/reference-cookbook",
     }], "batch");
-    fireEvent.click(button("关闭窗口"));
+    fireEvent.click(github.getByRole("button", { name: "关闭窗口" }));
     const nav = within(screen.getByRole("navigation"));
     fireEvent.click(nav.getByRole("button", { name: "仓库" }));
-    fireEvent.click(await screen.findByRole("button", { name: "AI 批量补空" }));
-    expect(await screen.findByText(/已跳过 1 条已有备注/)).toBeInTheDocument();
+    const repos = await openNotesDialog("AI 批量补空");
+    expect(await repos.findByText(/已跳过 1 条已有备注/)).toBeInTheDocument();
     expect(screen.queryByText("全选")).toBeNull();
-    fireEvent.click(button("关闭窗口"));
+    fireEvent.click(repos.getByRole("button", { name: "关闭窗口" }));
     fireEvent.click(screen.getByText("example-org/reference-cookbook", { selector: "tbody strong" }));
-    fireEvent.click(button("AI 备注"));
-    expect(await screen.findByText("原备注 · " + generated)).toBeInTheDocument();
-    await waitFor(() => expect(button("发送并生成 1 条")).toBeEnabled());
-    fireEvent.click(button("发送并生成 1 条"));
-    await screen.findByLabelText("新备注 example-org/reference-cookbook");
+    const single = await openNotesDialog("AI 备注");
+    expect(await single.findByText("原备注 · " + generated)).toBeInTheDocument();
+    await generate(single);
+    await single.findByLabelText("新备注 example-org/reference-cookbook");
     expect(service.deepSeekNotes).toHaveBeenLastCalledWith([{ target: "repository", id: "cookbook" }], "single");
-    fireEvent.click(button("关闭窗口"));
-    fireEvent.click(button("放弃草稿"));
+    fireEvent.click(single.getByRole("button", { name: "关闭窗口" }));
+    fireEvent.click(single.getByRole("button", { name: "放弃草稿" }));
     fireEvent.click(nav.getByRole("button", { name: "技能" }));
-    fireEvent.click(await screen.findByRole("button", { name: "AI 批量补空" }));
-    fireEvent.click(button("全选"));
-    await waitFor(() => expect(button("发送并生成 1 条")).toBeEnabled());
-    fireEvent.click(button("发送并生成 1 条"));
-    await screen.findByRole("button", { name: "确认写入 1 条" });
+    const skillNotes = await openNotesDialog("AI 批量补空");
+    fireEvent.click(skillNotes.getByRole("button", { name: "全选" }));
+    await generate(skillNotes);
+    await skillNotes.findByRole("button", { name: "确认写入 1 条" });
     expect(service.deepSeekNotes).toHaveBeenLastCalledWith([{ target: "skill", id: snapshot.workspace.skills[0].id }], "batch");
   });
 });

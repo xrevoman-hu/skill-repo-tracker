@@ -4,11 +4,13 @@
 
 本地管理 Skills、提示词和 GitHub 仓库。Local-first Skills, prompts, and GitHub repository management for macOS.
 
-**[v1.5.0 · 下载与发布状态 / Downloads and release status](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0)** · [版本说明 / Release notes](docs/releases/v1.5.0.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
+[2.0.0 升级指南与 Agent 提示词 / Upgrade guide and Agent prompt](docs/releases/v2.0.0.md)
 
-`1.5.0` 支持用一个 MCP 服务接入凭据库和工作区、用 DeepSeek 起草备注，以及向 Antigravity App 和 IDE 同步技能。下载与发布状态以对应 Release 页面为准。
+2.0 同机升级沿用原数据库。请先退出旧应用和共用该库的 MCP 服务并做好备份。旧技能保留原状，项目文件夹和链接归属保留在本机。恢复到 1.5.0 需要升级前的数据库。
 
-Version `1.5.0` connects the vault and workspace through one MCP server, adds optional DeepSeek note drafts and syncs Skills to Antigravity App and IDE. Check the Release page for availability.
+Version 2.0 upgrades the existing database in place. Quit the old app and any MCP processes sharing the database, then back up your data. Existing Skills stay in place. Project folders and link ownership stay on this Mac. Returning to 1.5.0 requires the pre-upgrade database.
+
+**[正式版下载与发布状态 / Latest public release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [版本说明 / Release notes](RELEASE_NOTES.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
 
 [Agent 接入 / Agent setup](docs/workspace-agent.md) · [凭据库 / Credential vault](docs/credential-vault.md) · [验收与限制 / Acceptance and limitations](docs/credential-vault.md#验收状态) · [历史版本 / Previous versions](RELEASE_NOTES.md)
 
@@ -43,7 +45,7 @@ These screenshots capture the locally running v1.2.8 frontend with built-in fict
 
 ## 中文
 
-Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHub 仓库、备份源码快照、管理本地 Skills 和提示词。Skills 先进入独立主库，再发布到选定的工具目录，来源、更新状态与备份记录集中管理。
+Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHub 仓库、备份源码快照、管理本地 Skills 和提示词。项目可以直接选取追踪的技能导出。常用技能可安装到独立主库，分别链接到 Codex 和 Claude Code。
 
 如果你经常从多个仓库安装 Skills，最容易遇到这些麻烦：
 
@@ -52,7 +54,7 @@ Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHu
 - 手动复制到不同工具目录后，更新和删除都容易乱。
 - 覆盖前没有备份，出了问题才发现没有可追溯记录。
 
-Skill Repo Tracker 的做法是：所有 Skill 先进入一个独立主库，再按你的选择发布到工具目录。主库默认在 `~/SkillRepoTracker/skills`，当前默认发布到 Claude Code 和 Codex。Antigravity App / IDE、OpenCode、OpenClaw、Hermes 可以手动勾选，但不会默认打开。
+追踪仓库后，按项目选技能就能导出 ZIP。需要长期共用的技能可以存入独立主库（默认 `~/SkillRepoTracker/skills`），再在技能列表中分别勾选 Codex 和 Claude Code。两端都直接读取主库。
 
 ### v1.5.0 更新
 
@@ -96,7 +98,7 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 - **本地备注同步**：GitHub 工作台和仓库页中的同一个 GitHub 仓库共用一条备注，也可以给 Skill 和插件入口记录用途。
 - **迁移包导入导出**：设置页默认继续导出兼容的 v1 JSON；勾选提示词后使用 v2 `.srtmigration`，在另一台机器预检并合并导入。应用托管的 GitHub token 不会写入迁移包；提示词正文逐字、明文导出，正文里由用户粘贴的秘密也会随之导出，因此会显示警示和二次确认。
 - **安全安装和更新**：更新 Skill 前会检查本地内容是否被改过，避免静默覆盖你的修改。
-- **一份主库，多处发布**：Skill 永远先写入独立主库，再复制到 Claude Code、Codex 等目标目录。
+- **技能按需使用**。逐项链接到 Codex 或 Claude Code，也可以直接把追踪到的技能加入项目文件夹。
 - **取消同步可追溯**：取消某个目标后，应用只会处理自己发布过的副本；执行取消同步时会先备份，再从目标工具目录移除。
 - **源码快照备份**：仓库更新可以保存 ZIP、manifest 和任务日志，方便以后审计或回滚。
 - **凭据存储**：应用托管的 GitHub token 存在 macOS Keychain，不写入 SQLite、manifest 或任务日志。用户自行粘贴到提示词和备注中的秘密不属于这一保证。
@@ -108,17 +110,14 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 - 提示词、Markdown、ZIP 和迁移包可能包含你输入的明文内容；分享前检查正文与路径，不上传真实数据库、token 或私密导出包。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私密报告，不在公开 Issue 中粘贴凭据或真实用户数据。
 
-### 同步到底是什么意思
+### 主库、工具链接与项目文件夹
 
-同步不是把你的工具目录当成主库。真正的主库只有一份：`~/SkillRepoTracker/skills`。
-
-- 安装、更新、恢复：先写入主库，再复制到已勾选的同步目标。
-- 取消勾选默认目标：保存后只改变后续策略，不会立刻删除文件。
-- 点击“应用同步设置到已安装 Skills”：把新的默认目标应用到已安装 Skills；被取消的已发布副本会先备份到 `~/SkillRepoTracker/sync-backups/...`，再从对应工具目录移除。
-- 单个 Skill 选择“自定义目标”：保存后立即对这个 Skill 生效。
-- 自定义目标为空：这个 Skill 只保留在主库，不发布到任何工具。
-
-应用只会删除 `skill_sync_records` 中记录为“本应用发布过”的目标副本，不会清理你手动维护的其他目录。
+- **全部技能**中，入库、更新和恢复只修改主库。勾选 Codex 或 Claude Code 建立对应工具的符号链接，尚未入库时会先提示。取消勾选只撤下应用核实的该端链接。通过任一链接编辑会改变共用文件。
+- **旧副本**需要先预览。可选中已核实的副本进行集中整理，整批备份完成后逐项操作。内容有差异、归属不明或已经变化的条目请单独核对。
+- **项目文件夹**保存成员引用。选择器可按技能名、备注或来源仓库搜索。导出时确认保存位置，ZIP 内只有 `skills/<技能目录>/…`。各次导出的 ZIP 互相独立。
+- **按需取件**时，应用检查所选来源。追踪扫描只保留索引。若本机缺少所选版本，应用可复用已核验的正式仓库备份，或为本次操作下载仓库压缩包。未入库的技能导出后仍未入库。手动和定时源码备份受单独的设置控制。
+- **主库有新版**时，先确认更新，再导出。更新会影响所有链接。即使 ZIP 写入失败，已完成的主库更新也会保留。遇到双方都修改的文件，需要先处理差异。
+- **其他工具**在设置中选择复制目标并手动应用，也可在单个技能详情中覆盖。应用只移除已核实、已备份的受管副本。Codex 和 Claude Code 不参与批量复制。
 
 ### 推荐工作流
 
@@ -126,16 +125,17 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 2. 从对应账号的仓库目录或 Starred 列表中追踪仓库；私仓请从持有权限的账号目录加入。
 3. 在“技能”页检查识别出的 Skill、来源路径和版本。
 4. 在“插件”页检查识别出的安装入口，必要时复制命令到对应工具里手动执行。
-5. 安装 Skill，让它进入 `~/SkillRepoTracker/skills`。
-6. 默认发布到 Claude Code 和 Codex；如果需要其他工具，在设置里勾选目标。
-7. 更新或取消同步前，先看任务日志和备份路径，确认动作可追溯。
+5. 常用技能存入主库，再按需勾选工具。
+6. 项目专用技能在“项目文件夹”中新建清单并选择成员。
+7. 点击导出，指定保存位置，检查 ZIP 内容后再交付。
 
 ### 数据位置
 
 - 默认 Skill 主库：`~/SkillRepoTracker/skills`
 - 默认同步备份：`~/SkillRepoTracker/sync-backups`
 - 默认源码备份：`~/SkillRepoBackups`
-- 默认同步目标：`~/.claude/skills`、`~/.codex/skills`
+- 按技能链接到 `~/.claude/skills` 或 `~/.codex/skills`
+- 集中整理备份保存在 `~/SkillRepoTracker/skill-conversions`
 - 可选同步目标：`~/.gemini/config/skills`、`~/.config/opencode/skills`、`~/.openclaw/skills`、`~/.hermes/skills`
 - SQLite 数据库：macOS 应用数据目录下的 `skill-repo-tracker.sqlite`
 - 提示词正文：保存在同一 SQLite 中，每篇最多 5 MiB（`5,242,880` UTF-8 bytes）
@@ -193,7 +193,7 @@ Cargo fmt、Clippy `-D warnings`、Rust tests 和 Git diff 检查。`CI / verify
 
 这种包可以挂载、复制到 `/Applications` 并本机验证，但不是 Apple notarized 公开安装包。首次打开时，macOS 可能提示无法验证开发者；测试用户需要右键打开，或在“系统设置 -> 隐私与安全性”里选择“仍要打开”。安装测试包时请注意：
 
-1. 在 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0) 核对版本和发布状态，下载 [Skill.Repo.Tracker_1.5.0_aarch64.dmg](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v1.5.0/Skill.Repo.Tracker_1.5.0_aarch64.dmg)。
+1. 在 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest) 核对正式版本并下载对应的 `aarch64.dmg`。升级到 2.0.0 前先完成[备份和升级检查](docs/releases/v2.0.0.md)。
 2. 双击打开 DMG，把 `Skill Repo Tracker.app` 拖入 `/Applications`。
 3. 首次启动如果提示“无法验证开发者”或类似安全提示，请在 Finder 里右键这个 App，选择“打开”，再在弹窗中确认“打开”。
 4. 如果右键打开仍被拦截，请进入“系统设置 -> 隐私与安全性”，在底部找到被拦截的 Skill Repo Tracker，点击“仍要打开”。
@@ -210,10 +210,10 @@ xattr -cr "/Applications/Skill Repo Tracker.app"
 1. 添加普通仓库，确认可以检测远端 SHA 和创建源码 ZIP 备份。
 2. 添加包含 `SKILL.md` 的仓库，确认 Skill 页出现来源路径和版本。
 3. 安装 Skill，确认主库写入 `~/SkillRepoTracker/skills`。
-4. 确认默认同步目标只有 Claude Code 和 Codex。
-5. 取消某个默认目标并保存，确认不会立刻删除文件。
-6. 点击“应用同步设置到已安装 Skills”，确认任务日志记录备份、移除或跳过的目标。
-7. 对单个 Skill 切到自定义目标，确认保存后立即同步当前 Skill。
+4. 分别勾选两个工具，再取消其中一项，确认另一项和主库文件保持不变。
+5. 创建项目文件夹，混选已入库与仅追踪的技能，重开后检查清单。
+6. 选择保存位置并导出，检查 ZIP 内的目录、文件、脚本权限和未入库状态。
+7. 检查发现新版时取消、确认更新及 ZIP 写入失败的结果。
 
 ### 为什么不是完整 Git mirror？
 
@@ -231,7 +231,7 @@ Skill Repo Tracker 备份的是当前 GitHub ref 的源码 ZIP 快照。这样�
 
 Skill Repo Tracker is a local-first macOS app for people who install, update, and publish AI Skills across multiple tools.
 
-Instead of treating Claude Code, Codex, Antigravity App / IDE, OpenCode, OpenClaw, or Hermes folders as the source of truth, the app keeps one independent Skill library at `~/SkillRepoTracker/skills`. Skills are installed there first, then copied to selected tool directories.
+Store shared Skills at `~/SkillRepoTracker/skills` and link each to Codex or Claude Code. For project-specific Skills, build reusable lists from your tracked repositories and export them directly to ZIP.
 
 ### v1.5.0 Highlights
 
@@ -278,16 +278,16 @@ GitHub tokens stay in Keychain. In v1.4.0, vault records and attachments use a s
 - Keep one shared local note for the same GitHub repository across the GitHub workbench and tracked repository view, plus notes for Skills and plugin entries.
 - Keep the compatible v1 JSON migration by default, or opt into a v2 `.srtmigration` package that also carries prompts and tags with preflight conflict handling. App-managed GitHub tokens are excluded; prompt bodies are exported verbatim and in plaintext, including any secrets the user pasted into them, so the app warns and asks for confirmation first.
 - Install and update Skills without silently overwriting local edits.
-- Publish the same Skill library to Claude Code and Codex by default.
+- Enable Codex and Claude Code independently for each Skill. Both links point to the same library files.
 - Optionally publish to Antigravity App / IDE, OpenCode, OpenClaw, and Hermes.
 - Back up published copies before replacing or removing them.
 - Store GitHub tokens in macOS Keychain instead of SQLite or logs.
 
 ### Sync Semantics
 
-The Skill library is the source of truth. Tool folders are publish targets.
+Installing, updating and restoring affect the library. Each tool switch manages one verified link. Edits through a link affect the shared copy. Review and back up legacy copies before conversion. The optional copy settings for other tools take effect when explicitly applied.
 
-Unchecking a default target and saving changes future installs, updates, and restores, but it does not immediately remove files. To apply the new defaults to installed Skills, use “Apply sync settings to installed Skills”. Removed published copies are backed up first, then removed from tool folders. Copies not created by this app are left alone.
+Project folders store references. Export checks selected sources, reuses verified backups where available and fetches missing content for this operation. An exported ZIP contains `skills/<name>/…`. Tracked-only Skills stay outside the library. Approved updates affect linked tools even if writing the ZIP later fails. Review plaintext files before sharing.
 
 ### Development
 
@@ -310,7 +310,7 @@ This is suitable for GitHub Release test assets that users manually allow throug
 
 Install notes for the downloaded DMG:
 
-1. Check the [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0) for availability and download [Skill.Repo.Tracker_1.5.0_aarch64.dmg](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v1.5.0/Skill.Repo.Tracker_1.5.0_aarch64.dmg).
+1. Check the version on the [latest GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest) and download its `aarch64.dmg`. Before upgrading to 2.0.0, follow the [backup and upgrade checks](docs/releases/v2.0.0.md).
 2. Open the DMG and drag `Skill Repo Tracker.app` into `/Applications`.
 3. On first launch, macOS may block the app because it is ad-hoc signed. Control-click the app in Finder, choose Open, then confirm Open.
 4. If it is still blocked, open System Settings -> Privacy & Security and choose Open Anyway for Skill Repo Tracker.

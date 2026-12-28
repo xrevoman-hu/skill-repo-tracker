@@ -119,6 +119,58 @@
   ],
   "assets": [
     {
+      "id": "adr-0020-skill-distribution",
+      "kind": "decision",
+      "path": "docs/adr/0020-skill-distribution.md",
+      "status": "active",
+      "checksum": "sha256:9fd042eacd45bb8851efedc302ce3554fe92a1cea4de1ce8a8510f7bb0df5826",
+      "principles": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        7
+      ],
+      "reviewOnChange": [
+        "src-tauri/src/skill_index.rs",
+        "src-tauri/src/skill_fetch.rs",
+        "src-tauri/src/skill_sources.rs",
+        "src-tauri/src/skill_links.rs",
+        "src-tauri/src/skill_links_journal.rs",
+        "src-tauri/src/skill_conversion.rs",
+        "src-tauri/src/skill_projects.rs",
+        "src-tauri/src/skill_export.rs",
+        "src-tauri/src/skill_links_fs.rs",
+        "src-tauri/src/skill_export_tree.rs",
+        "src-tauri/src/skill_export_output.rs",
+        "src/SkillLinks.tsx",
+        "src/SkillProjects.tsx",
+        "src/skillDistribution.css",
+        "src/skillDistribution.ts",
+        "src/apiErrors.ts",
+        "src/appCopy.ts",
+        "src/demoSkillDistribution.ts"
+      ],
+      "enforcement": {
+        "mode": "mixed",
+        "gates": [
+          "verify",
+          "ci"
+        ],
+        "evidence": [
+          {
+            "path": "src-tauri/src/skill_links_tests.rs",
+            "selector": "links_are_independent_and_replayed_requests_never_republish"
+          },
+          {
+            "path": "src-tauri/src/skill_links_tests.rs",
+            "selector": "batch_backs_up_native_manifest_and_empty_directories_before_converting_and_restoring"
+          }
+        ]
+      }
+    },
+    {
       "id": "adr-0019-single-mcp-server",
       "kind": "decision",
       "path": "docs/adr/0019-single-mcp-server.md",

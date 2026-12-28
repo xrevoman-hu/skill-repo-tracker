@@ -1,3 +1,4 @@
+import { copyTarget } from "./skillDistribution";
 import { useEffect, useRef, useState } from "react";
 import { fallbackSyncTargets } from "./appService";
 import type { AppService } from "./appService";
@@ -34,7 +35,7 @@ export function useSavedSettings(service: AppService) {
     if (!settings) return;
     setBackupRoot(settings.backupRoot || "~/SkillRepoBackups");
     setSkillsRoot(settings.skillLibraryRoot || settings.skillsRoot || "~/SkillRepoTracker/skills");
-    setDefaultSyncTargets(settings.defaultSyncTargets || []);
+    setDefaultSyncTargets((settings.defaultSyncTargets || []).filter(copyTarget));
     setSyncBackupKeep(settings.syncBackupKeep || 5);
     setAutoCheckInterval(settings.autoCheckInterval || 60);
     setAutoCheckEnabled(Boolean(settings.autoCheckEnabled));
@@ -76,7 +77,8 @@ export function useSavedSettings(service: AppService) {
     backupRoot, setBackupRoot, skillsRoot, setSkillsRoot, defaultSyncTargets, setDefaultSyncTargets,
     syncBackupKeep, setSyncBackupKeep, autoCheckInterval, setAutoCheckInterval,
     autoCheckEnabled, setAutoCheckEnabled, autoBackupEnabled, setAutoBackupEnabled,
-    availableSyncTargets: baseline?.availableSyncTargets?.length ? baseline.availableSyncTargets : fallbackSyncTargets,
+    availableSyncTargets: (baseline?.availableSyncTargets?.length ? baseline.availableSyncTargets : fallbackSyncTargets)
+      .filter((target) => copyTarget(target.id)),
     githubTokenConfigured: Boolean(baseline?.githubTokenConfigured),
     githubTokenStatus: baseline?.githubTokenStatus || (baseline?.githubTokenConfigured ? "saved_unverified" : "not_configured"),
     githubTokenLastVerified: baseline?.githubTokenLastVerified || null,

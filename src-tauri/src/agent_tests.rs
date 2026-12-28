@@ -435,7 +435,7 @@ fn workspace_dispatch_reuses_desktop_state_without_bypassing_native_confirmation
     blocked("srt_add_local_repository", json!({}));
     assert_eq!(
         call("srt_get_settings", json!({})).unwrap()["defaultSyncTargets"],
-        json!(["claude", "codex"])
+        json!([])
     );
     workspace.fails("srt_unknown", json!({}), "unknown_tool");
     workspace.fails(

@@ -641,6 +641,7 @@ fn finalize_backup_inner(
             summary
         ],
     )?;
+    crate::skill_fetch::register_evidence(&transaction, finalization.manifest)?;
     let tasks = load_ui_tasks(&transaction)?;
     directory.validate_identity()?;
     transaction.commit()?;

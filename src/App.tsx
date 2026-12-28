@@ -30,6 +30,11 @@ import type {
 } from "./api";
 import { DemoAppService, TauriAppService } from "./appService";
 import { useSavedSettings } from "./useSavedSettings";
+import { getCopy } from "./appCopy";
+import { SkillProjects } from "./SkillProjects";
+import { SkillConversion, SkillLinkControls, useSkillLinks } from "./SkillLinks";
+import type { LinkController } from "./SkillLinks";
+import { copyTarget } from "./skillDistribution";
 import type { AppService } from "./appService";
 import { Button, EmptyState, Modal, Tag, statusLabel } from "./UiPrimitives";
 export { Button } from "./UiPrimitives";
@@ -206,6 +211,8 @@ type NoteTarget = "repository" | "githubRepository" | "skill" | "plugin";
 type NoteItem = UiRepository | GitHubRepository | UiSkill | UiPlugin;
 
 type SkillsViewProps = {
+  links?: LinkController;
+  hidden?: boolean;
   draftNotes?: () => void;
   draftBlocked?: boolean;
   skills: UiSkill[];
@@ -234,6 +241,7 @@ type SkillsViewProps = {
 };
 
 type SkillInspectorProps = {
+  links?: LinkController;
   singleAction?: ReactNode;
   onNoteDirty: (dirty: boolean) => void;
   skill: UiSkill;
@@ -283,926 +291,7 @@ const APP_METADATA = {
   openSource: true,
 };
 
-const COPY = {
-  zh: {
-    "nav.repositories": "仓库",
-    "nav.github": "GitHub",
-    "nav.skills": "技能",
-    "nav.prompts": "提示词库",
-    "nav.plugins": "插件",
-    "nav.tasks": "任务",
-    promptOverview: "提示词概览",
-    totalPrompts: "提示词总数",
-    promptTags: "标签数量",
-    filteredPrompts: "当前筛选",
-    discardPromptChanges: "有未保存的提示词修改，确定放弃吗？",
-    promptExportPlaintextConfirmSingle: "提示词正文将逐字、明文导出为 MD；正文中由你粘贴的密码或凭证也会随之导出。请先确认这篇提示词不含不应分享的秘密。继续吗？",
-    promptExportPlaintextConfirmBatch: "所选提示词正文将逐字、明文导出到 ZIP；正文中由你粘贴的密码或凭证也会随之导出。请先确认这些提示词不含不应分享的秘密。继续吗？",
-    "nav.settings": "设置",
-    "nav.credentials": "凭据",
-    localCare: "本地仓库管理",
-    summary: "概览",
-    totalRepositories: "仓库总数",
-    skillRepositories: "技能仓库",
-    genericRepositories: "普通仓库",
-    unknownType: "未知类型",
-    backupStatus: "备份状态",
-    backupAllowed: "允许备份",
-    backupExcluded: "无需备份",
-    backupPreferenceHelp: "取消后，手动、批量、定时备份及重试都会跳过此仓库。已开始的下载可能继续，但不会保存为新备份；历史备份和更新检测不受影响。",
-    backupPreferenceSaved: "仓库备份设置已保存。",
-    backupPreferenceFailed: "仓库备份设置保存失败。",
-    selectedBackupExcluded: "{count} 条无需备份",
-    backedLatest: "已备份最新",
-    updatedNotBacked: "有更新未备份",
-    checkFailed: "检测失败",
-    unknown: "未知",
-    checkAll: "检测全部",
-    backupUpdated: "备份有更新",
-    backupSelected: "备份选中",
-    backupSelectedCount: "备份选中（{count}）",
-    selectedOnOtherPages: "其他页 {count} 条",
-    selectAllFilteredRepositories: "全选当前筛选结果（跨所有页）",
-    clearSelection: "清空选择",
-    addRepository: "添加仓库",
-    settings: "设置",
-    needBackup: "需要备份",
-    search: "搜索",
-    searchRepositories: "搜索仓库名称...",
-    searchRepositoryNames: "搜索仓库名称...",
-    searchSkills: "搜索 Skill 名称...",
-    searchSkillNames: "搜索 Skill 名称...",
-    searchPlugins: "搜索插件名称...",
-    searchPluginNames: "搜索插件名称...",
-    searchNotesReadme: "搜索备注 / README...",
-    searchSkillContent: "搜索备注 / SKILL.md / 仓库 README...",
-    searchNotesPluginExcerpt: "搜索备注 / 来源摘录...",
-    sourceRepositoryFilter: "来源仓库",
-    allRepositories: "全部仓库",
-    searchRepository: "搜索仓库",
-    taskStarted: "任务已开始，可在任务页查看进度。",
-    scanning: "扫描中…",
-    checking: "检测中…",
-    backingUp: "备份中…",
-    adding: "添加中…",
-    installing: "安装中…",
-    updating: "更新中…",
-    deleting: "删除中…",
-    restoring: "恢复中…",
-    retrying: "重试中…",
-    saving: "保存中…",
-    validating: "验证中…",
-    clearing: "清除中…",
-    repositoriesTitle: "仓库",
-    repositoriesSubtitle: "分别追踪远端 SHA、备份状态和 Skill 识别结果。",
-    all: "全部",
-    skillRepos: "技能仓库",
-    generic: "普通仓库",
-    updated: "有更新",
-    neverBacked: "从未备份",
-    repository: "仓库",
-    type: "类型",
-    ref: "Ref",
-    skills: "技能",
-    remoteSha: "远端 SHA",
-    lastChecked: "最后检测",
-    addedAt: "添加时间",
-    createdAt: "添加时间",
-    starredAt: "Star 时间",
-    checkStatusLabel: "检测状态",
-    lastBackup: "最后备份",
-    actions: "操作",
-    backup: "备份",
-    more: "详情",
-    close: "关闭",
-    source: "来源",
-    sourceUrl: "来源 URL",
-    defaultBranch: "默认分支",
-    remoteRevision: "远端版本",
-    backupSnapshot: "备份快照",
-    lastBackupSha: "最后备份 SHA",
-    backupPath: "备份路径",
-    snapshotTime: "快照时间",
-    backupAudit: "备份审计",
-    latestManifest: "最近 manifest 摘要",
-    noManifest: "尚无 manifest 记录。完成一次备份后会显示 ZIP、sha256 和 manifest 路径。",
-    zipPath: "ZIP 路径",
-    sha256: "sha256",
-    manifestPath: "manifest 路径",
-    backupHistory: "查看备份历史",
-    recognizedSkills: "已识别技能",
-    recognizedPlugins: "已识别插件",
-    noPluginsFound: "未发现插件安装入口。",
-    openPluginsManager: "在插件视图中打开",
-    noSkillsFound: "未发现 Skill。开启“允许备份”后可作为普通仓库备份。",
-    openSkillsManager: "在技能管理器中打开",
-    quickActions: "快捷操作",
-    backupNow: "立即备份",
-    openBackupFolder: "打开备份目录",
-    pageSize: "每页行数",
-    paginationRange: "{start}–{end} / {filtered}",
-    paginationFilteredSuffix: "（全部 {total}）",
-    paginationPage: "第 {page} / {pages} 页",
-    firstPage: "首页",
-    previousPage: "上一页",
-    nextPage: "下一页",
-    lastPage: "末页",
-    viewGithub: "查看 GitHub",
-    chooseBrowser: "选择浏览器",
-    copyLink: "复制链接",
-    openGithub: "打开 GitHub",
-    previewInApp: "应用内预览",
-    systemBrowser: "系统浏览器",
-    openUrlFailed: "无法打开链接。",
-    urlCopied: "链接已复制。",
-    installCommandCopied: "安装入口命令已复制。",
-    copyUnavailable: "当前环境无法复制到剪贴板。",
-    githubPreviewTitle: "GitHub 预览",
-    githubPreviewSubtitle: "应用内预览仓库信息和 README；完整页面可用系统浏览器打开。",
-    githubPreviewLoading: "正在读取 GitHub 仓库信息...",
-    githubPreviewFailed: "GitHub 预览加载失败。",
-    githubPreviewReadmeMissing: "未读取到 README，可以改用系统浏览器查看完整仓库。",
-    retryOpen: "重试",
-    viewReadme: "查看 README",
-    refreshReadme: "刷新 README",
-    readmeUnavailable: "README 暂不可用。",
-    loading: "加载中...",
-    version: "版本",
-    skillOverview: "技能概览",
-    description: "介绍",
-    noDescription: "暂无介绍。",
-    noSkillMarkdown: "未找到 SKILL.md 内容。",
-    skillDetailUnavailable: "Skill 详情暂不可用。",
-    pluginDetailUnavailable: "插件详情暂不可用。",
-    extractSkills: "提取技能",
-    recheckRepository: "重新检测仓库",
-    manifestPreview: "Manifest 摘要",
-    skillsTitle: "技能",
-    skillsSubtitle: "安装和更新已识别 Skill，不会触发仓库备份。",
-    pluginsTitle: "插件",
-    pluginsSubtitle: "查看仓库暴露的 marketplace、CLI 和单 Skill 安装入口；这里负责识别入口，不执行安装。",
-    pluginInstallEntryHint: "这是安装入口识别记录，不代表已执行安装或安全审计通过。",
-    plugin: "插件",
-    plugins: "插件",
-    pluginKind: "插件类型",
-    installCommand: "安装命令",
-    updateCommand: "更新命令",
-    sourceExcerpt: "来源片段",
-    linkedSkills: "关联技能",
-    pluginOverview: "插件概览",
-    pluginInstallEntries: "插件安装入口",
-    pluginSource: "插件来源",
-    skillSources: "Skill 来源",
-    rescanSources: "重新检测来源",
-    scanLocalSkills: "扫描本地 Skills",
-    addLocalRepository: "添加本地仓库",
-    deleteSkill: "删除",
-    deleteSkillTitle: "删除已安装 Skill",
-    deleteSkillText: "删除会先把本地目录移动到应用数据目录的 deleted-skills 备份区，然后从已安装列表移除。",
-    confirmDeleteSkill: "备份后删除",
-    restoreSkill: "恢复",
-    deletedSkills: "已删除",
-    restoredSkill: "Skill 已恢复。",
-    localSource: "本地来源",
-    localRepository: "本地仓库",
-    installedLocal: "本地已安装",
-    notInstalled: "未安装",
-    latest: "最新",
-    installedCustomized: "已更新，含本地定制",
-    updateAvailable: "可更新",
-    localModified: "本地有修改",
-    updateConflict: "待处理冲突",
-    handleConflict: "处理冲突",
-    sourceUnavailable: "来源不可用",
-    skill: "技能",
-    sourceRepository: "来源仓库",
-    path: "路径",
-    local: "本地",
-    remote: "远端",
-    status: "状态",
-    update: "更新",
-    install: "安装",
-    recheckSource: "重检来源",
-    noActionNeeded: "已是最新",
-    actionUnavailable: "不可更新",
-    tasksTitle: "任务",
-    tasksSubtitle: "检查检测、备份和 Skill 更新任务，不隐藏失败项。",
-    success: "成功",
-    partial: "部分成功",
-    failed: "失败",
-    interrupted: "已中断",
-    target: "对象",
-    progress: "进度",
-    taskSummary: "摘要",
-    retry: "重试",
-    retryUnavailable: "旧任务缺少可重试参数，请从来源页面重新执行。",
-    retryOnlyFailed: "只有失败、部分成功或已中断任务可以重试。",
-    copy: "复制",
-    taskLog: "任务日志",
-    taskAudit: "任务审计",
-    taskDetails: "任务详情",
-    taskOperations: "任务操作",
-    settingsTitle: "设置",
-    settingsSubtitle: "目录、同步与定时任务需保存。AI、工作区和凭据授权分别管理。",
-    settingsHelp: "这些设置都保存在本地。",
-    appearanceLanguage: "外观与语言",
-    theme: "主题",
-    lightTheme: "浅色主题",
-    darkTheme: "黑色主题",
-    language: "语言",
-    chinese: "中文",
-    english: "英文",
-    density: "界面密度",
-    comfortable: "舒适",
-    compact: "紧凑",
-    backupRoot: "备份根目录",
-    skillsRoot: "Skill 主库目录",
-    skillLibraryRoot: "Skill 主库目录",
-    defaultSyncTargets: "默认同步到",
-    defaultSyncTargetsHelp: "初始目标为 Claude Code 和 Codex。Antigravity App 与 IDE 共用一份副本，CLI 也可读取。",
-    defaultSyncTargetsApplyHelp: "先保存设置，后续安装、更新和恢复将使用新目标。保存不会删除文件。对已安装 Skills 应用设置时，会先备份再移除取消勾选的副本，记录任务并保留主库。",
-    syncBackupKeep: "同步备份保留",
-    syncInstalledSkills: "应用同步设置到已安装 Skills",
-    syncingSkills: "同步中",
-    syncTargets: "同步目标",
-    syncTargetsInherited: "继承默认目标",
-    syncTargetsCustom: "自定义目标",
-    skillCustomTargetsHelp: "自定义目标会立即应用到当前 Skill。取消某个已发布目标时，会先备份该副本，再从工具目录移除；不会删除 Skill 主库。",
-    syncTargetsNone: "仅保留在主库",
-    publishedTargets: "已发布到",
-    inheritDefaults: "继承默认",
-    customTargets: "自定义",
-    syncTargetsSaved: "同步目标已保存。",
-    installedSkillsSynced: "已应用同步设置到已安装 Skills。",
-    localFolder: "本地目录",
-    saveRoot: "保存目录",
-    chooseFolder: "选择文件夹",
-    backupRootHelp: "用于保存源码 ZIP、manifest.json 和 task-log.jsonl。",
-    skillsRootHelp: "用于安装、扫描和管理本地 Skills；工具目录只是可选发布目标。",
-    helpBackupRoot: "源码 ZIP、manifest.json 和 task-log.jsonl 会写入这个目录。",
-    helpSkillsRoot: "安装、扫描和管理本地 Skills 的独立主库目录。",
-    helpAutoCheckInterval: "应用打开期间自动检测远端 SHA 的间隔。",
-    helpScheduleForegroundOnly: "定时任务只在 App 打开时运行，关闭后不会后台常驻。",
-    helpAutoBackupUpdatedOnly: "启用后只备份允许备份且有更新或从未备份的仓库。",
-    helpGithubTokenStorage: "Token 只保存到系统安全存储，不写 SQLite、manifest 或任务日志。",
-    help: "说明",
-    githubRateLimitHelp: "GitHub 探测会优先使用仓库绑定账号；没有绑定时使用已验证账号兜底。未认证请求通常只有 60 次/小时，认证请求通常 5,000 次/小时。超限后请等到 x-ratelimit-reset 指定时间再请求。如果仍看到 60 次/小时，说明这次请求实际落到了匿名配额，请重新验证 token 或检查系统安全存储。",
-    githubRateLimitResetAt: "上次限流重置时间",
-    directoryReady: "目录可用",
-    directoryInvalid: "目录不可用",
-    autoCheckInterval: "自动检测间隔",
-    githubAuthentication: "GitHub 认证",
-    p1Disabled: "P1 未启用",
-    authP1Text: "Token 仅保存到系统安全存储，不写入 SQLite、manifest 或任务日志。",
-    githubWorkbenchSettingsText: "账号、验证、刷新仓库、Star 和追踪操作都在 GitHub 工作台完成。这里保留安全状态，避免把 token 当成孤立设置项。",
-    openGithubWorkbench: "打开 GitHub 工作台",
-    tokenStatus: "Token 状态",
-    tokenConfigured: "已配置",
-    tokenNotConfigured: "未配置",
-    tokenSavedUnverified: "已保存待验证",
-    tokenVerified: "已验证",
-    tokenInvalid: "验证失败",
-    lastVerified: "上次验证",
-    neverVerified: "从未验证",
-    configureToken: "配置 Token",
-    tokenPlaceholder: "粘贴 GitHub token",
-    validateToken: "验证 Token",
-    clearToken: "清除 Token",
-    tokenSaved: "GitHub token 已保存。",
-    tokenSavedButValidationFailed: "GitHub token 已保存，但验证失败。请检查权限或网络后重试。",
-    tokenValidated: "GitHub token 验证成功。",
-    tokenCleared: "GitHub token 已清除。",
-    schedule: "定时任务",
-    autoCheckEnabled: "启用定时检测",
-    autoBackupEnabled: "启用定时备份",
-    scheduleSavedOnly: "应用打开期间按计划执行；关闭 App 后不会后台常驻运行。",
-    nextRun: "下次执行",
-    autoCheckForeground: "自动检测：应用打开时每",
-    aboutTitle: "关于",
-    aboutVersion: "版本",
-    checkForUpdates: "检查更新",
-    checkingForUpdates: "检查中…",
-    updateCheckReady: "可通过 GitHub Release 检查最新版本。",
-    updateUnavailableInternalBuild: "仓库 URL 未配置，暂不可检查更新。",
-    updateUpToDate: "当前已是最新版本。",
-    updateCheckFailed: "检查更新失败。",
-    openProjectGithub: "进入 GitHub",
-    projectGithubComingSoon: "当前构建尚未配置项目 GitHub URL。",
-    allSystems: "系统运行正常",
-    localBackupRoot: "本地备份根目录：",
-    change: "更改",
-    autoCheckDisabled: "自动检测：未启用",
-    runningTasks: "运行中任务",
-    details: "详情",
-    addAndScan: "添加并扫描",
-    cancel: "取消",
-    repositoryInput: "仓库 URL 或 owner/repo",
-    note: "备注",
-    optionalNote: "可选本地备注",
-    notePlaceholder: "记录用途、场景、安装注意事项或迁移说明。",
-    saveNote: "保存备注",
-    clearNote: "清空备注",
-    noteSaved: "备注已保存。",
-    noteSaveFailed: "备注保存失败。",
-    notesCount: "条备注",
-    dataMigration: "数据迁移",
-    dataMigrationHelp: "导出 GitHub 元数据、仓库、技能、插件和备注，用于不同机器之间迁移或分享。",
-    migrationIncludePrompts: "同时导出提示词库（v2 .srtmigration）",
-    migrationV1Hint: "未勾选时继续导出兼容旧版的 v1 JSON。提示词正文以明文保存。",
-    migrationPromptSecretWarning: "提示词正文会逐字、明文写入迁移包。应用托管在 Keychain 中的 token 不会导出；但你粘贴在正文里的密码或凭证会随正文一起导出。",
-    migrationPromptSecretConfirm: "提示词正文将逐字、明文写入迁移包；正文中由你粘贴的密码或凭证也会随之导出。请先确认提示词不含不应分享的秘密。继续吗？",
-    migrationConflictStrategy: "提示词 ID 冲突处理",
-    migrationKeepLocal: "保留本机",
-    migrationOverwrite: "用迁移包覆盖",
-    migrationDuplicate: "导入为副本",
-    migrationOverwriteConfirm: "覆盖会替换同 ID 提示词的标题、正文、标签和置顶状态。确认继续吗？",
-    promptItems: "篇提示词",
-    exportData: "导出数据",
-    importData: "导入数据",
-    exporting: "导出中…",
-    importing: "导入中…",
-    migrationTokenNote: "应用托管的 GitHub token、Keychain 密钥、本地 Skill 文件、源码 ZIP 和任务日志不会被迁移；新机器需要重新添加 token。",
-    migrationExported: "迁移包已导出。",
-    migrationImported: "迁移包已导入。",
-    migrationCancelled: "迁移操作已取消。",
-    migrationFailed: "迁移操作失败。",
-    detectionPreview: "检测预览",
-    detectionPreviewText: "检测到 SKILL.md 后归为技能仓库。已有 GitHub 备注会保留，可在详情中修改。",
-    firstRepositoryTitle: "添加第一个仓库开始追踪",
-    firstRepositoryText: "先添加 GitHub 仓库。普通仓库也可以备份，检测到 SKILL.md 后才会出现在技能页。",
-    noFilteredRepositoriesTitle: "没有匹配的仓库",
-    noFilteredRepositoriesText: "调整搜索词或筛选条件，或添加新的仓库。",
-    firstSkillTitle: "还没有识别到 Skill",
-    firstSkillText: "从仓库扫描到 SKILL.md 后，这里会展示安装、更新和本地修改风险。",
-    noFilteredSkillsTitle: "没有匹配的 Skill",
-    noFilteredSkillsText: "切换状态筛选或重新检测来源仓库。",
-    firstPluginTitle: "还没有发现插件安装入口",
-    firstPluginText: "重新检测仓库后，README 或插件清单里的常见安装入口会集中显示在这里。",
-    noFilteredPluginsTitle: "没有匹配的插件入口",
-    noFilteredPluginsText: "调整搜索词，或回到仓库页重新检测来源。",
-    firstTaskTitle: "还没有任务记录",
-    firstTaskText: "检测远端、备份源码 ZIP、安装或更新 Skill 后，任务日志会出现在这里。",
-    noFilteredTasksTitle: "没有匹配的任务",
-    noFilteredTasksText: "切换任务状态筛选查看历史记录。",
-    backupSelectedTitle: "备份选中仓库",
-    backupUpdatedTitle: "备份有更新仓库",
-    willBeBackedUp: "将被备份",
-    targetRepositories: "目标仓库",
-    checkFailedSkipped: "检测失败将跳过",
-    outputDirectory: "输出目录",
-    outputDirectoryText: "将生成 ZIP 文件和 manifest.json。Token 不会被写入。",
-    confirmBackup: "确认备份",
-    backupCreated: "备份任务已创建。manifest 写入完成后会更新成功项。",
-    remoteRefreshed: "远端状态已刷新。检测失败仓库保留上次已知 SHA。",
-    repoExists: "该仓库和 ref 已经被追踪。",
-    repoAddedSkill: "已作为技能仓库添加。",
-    repoAddedGeneric: "已作为普通仓库添加。",
-    installedSkill: "已安装到 Skill 主库。",
-    sourceUnavailableToast: "来源不可用。请先重新检测仓库。",
-    skillUpdated: "已更新本地 Skill。不会触发仓库备份。",
-    localSkillConflictTitle: "Skill 更新冲突",
-    localSkillConflictText: "未执行更新。这个 Skill 在本地存在修改，与远端新版本不一致。为避免覆盖，本应用已停止更新。请自行使用 Agent 工具处理，完成后回到这里重新检测。",
-    agentConflictGuidance: "应用不会替你安装、覆盖或合并文件。打开主库目录后，可以使用 Codex、Claude Code 或其他 Agent 工具检查差异并完成更新。",
-    openLocalFolder: "打开本地目录",
-    recheckConflict: "重新检测",
-    handleLater: "稍后处理",
-    confirmAgentUpdate: "确认已通过 Agent 完成更新",
-    verificationResult: "检测结果",
-    verificationPending: "等待本地更新",
-    conflictReadyCustomized: "检测到稳定的本地修改。请确认你已通过 Agent 完成更新。",
-    conflictReadyLatest: "本地文件已经与目标版本一致。请确认更新已经完成。",
-    conflictUnchanged: "尚未检测到文件变化。请完成本地更新后再重新检测。",
-    conflictStale: "远端目标 SHA 已变化。请基于新的目标重新检测后再确认。",
-    conflictQualityLimit: "只能验证文件变化和目标 SHA，不能证明合并质量。",
-    conflictHashes: "冲突指纹",
-    currentLocalHash: "当前本地 hash",
-    remoteHash: "目标 hash",
-    conflictDetected: "检测到本地修改，更新已暂停，请自行处理本地文件。",
-    conflictOpenedFolder: "已请求打开 Skill 主库目录。",
-    conflictVerified: "检测完成。请核对结果后显式确认。",
-    conflictStillWaiting: "尚未检测到可确认的稳定更新，请继续处理后重新检测。",
-    conflictRemoteChanged: "远端目标已变化，请基于新的 SHA 重新处理并检测。",
-    conflictTargetRefreshed: "已读取新的远端目标。请基于弹窗中的目标 SHA 继续处理。",
-    conflictConfirmedLatest: "已确认，本地 Skill 与目标版本一致。",
-    conflictConfirmedCustomized: "已确认保留自定义更新；这里只验证文件变化与目标 SHA。",
-    conflictLoadFailed: "无法读取 Skill 更新冲突。",
-    conflictVerifyFailed: "无法验证本地 Skill，请稍后重试。",
-    conflictConfirmFailed: "无法确认本地 Skill 更新，请重新检测。",
-    conflictInspectorTitle: "更新等待你处理",
-    waitingUser: "等待用户处理",
-    waitingUserTask: "等待你处理的任务",
-    retryAdded: "已重新执行任务。",
-    retryRejected: "此任务不可重试。",
-    taskCopied: "任务详情和日志已复制。",
-    taskCopyFailed: "复制失败，请重试或手动选中日志复制。",
-    taskFailed: "任务执行失败，请查看详情。",
-    taskSessionOnly: "此失败详情仅保存在本次会话；请复制留存，并从来源页面重新执行。",
-    taskId: "任务 ID",
-    taskFailures: "失败详情",
-    taskLogUnavailable: "此历史任务未保存详细日志。请从来源页面重新执行以获取新的诊断信息。",
-    rootSaved: "备份根目录已保存。",
-    settingsSaved: "设置已保存。",
-    saveSettings: "保存设置",
-    localSkillsScanned: "本地 Skills 已扫描。",
-    localRepositoryAdded: "本地仓库已添加并扫描。",
-    skillDeleted: "Skill 已移动到 deleted-skills。",
-    noRunningTasks: "当前没有运行中任务。",
-    githubTitle: "GitHub",
-    githubSubtitle: "浏览当前账号可访问仓库、私仓和 Star 项目，并把需要的仓库加入追踪。",
-    refreshGithub: "刷新 GitHub",
-    refreshing: "刷新中…",
-    githubNoAccountTitle: "添加 GitHub 账号",
-    githubNoAccountText: "粘贴具备仓库读取权限的 token 后，可以查看私仓、Star 项目并加入追踪。",
-    addGithubAccountTitle: "添加 GitHub 账号",
-    githubTokenSecurityNote: "Token 只会保存到系统安全存储，不会写入 SQLite、manifest 或任务日志。",
-    addAccount: "添加账号",
-    githubAll: "全部",
-    githubPersonalPublic: "个人公开",
-    githubPersonalPrivate: "个人私有",
-    githubPrivate: "私有",
-    githubPublic: "公开",
-    githubStarred: "Starred",
-    githubTracked: "已追踪",
-    visibility: "可见性",
-    stars: "Stars",
-    languageLabel: "语言",
-    tracked: "已追踪",
-    notTracked: "未追踪",
-    star: "Star",
-    unstar: "取消 Star",
-    track: "追踪",
-    untrack: "取消追踪",
-    notStarred: "未 Star",
-    githubNoReposTitle: "还没有仓库目录",
-    githubNoReposText: "刷新 GitHub 后会列出该账号可访问的仓库和 Star 项目。",
-    githubAccount: "GitHub 账号",
-    account: "账号",
-    permissions: "权限",
-    deleteAccount: "删除账号",
-  },
-  en: {
-    "nav.repositories": "Repositories",
-    "nav.github": "GitHub",
-    "nav.skills": "Skills",
-    "nav.prompts": "Prompt Library",
-    "nav.plugins": "Plugins",
-    "nav.tasks": "Tasks",
-    promptOverview: "Prompt Overview",
-    totalPrompts: "Total prompts",
-    promptTags: "Tags",
-    filteredPrompts: "Current filter",
-    discardPromptChanges: "Discard unsaved prompt changes?",
-    promptExportPlaintextConfirmSingle: "The prompt body will be exported to MD verbatim and in plaintext, including any passwords or credentials you pasted into it. Confirm it contains no secrets that should not be shared. Continue?",
-    promptExportPlaintextConfirmBatch: "The selected prompt bodies will be exported to ZIP verbatim and in plaintext, including any passwords or credentials you pasted into them. Confirm they contain no secrets that should not be shared. Continue?",
-    "nav.settings": "Settings",
-    "nav.credentials": "Credentials",
-    localCare: "Local repository care",
-    summary: "Summary",
-    totalRepositories: "Total repositories",
-    skillRepositories: "Skill repositories",
-    genericRepositories: "Generic repositories",
-    unknownType: "Unknown type",
-    backupStatus: "Backup status",
-    backupAllowed: "Allow backups",
-    backupExcluded: "No backup needed",
-    backupPreferenceHelp: "When disabled, manual, batch, scheduled backups and retries skip this repository. An active download may finish but will not be saved as a new backup. Existing backups and update checks are unaffected.",
-    backupPreferenceSaved: "Repository backup preference saved.",
-    backupPreferenceFailed: "Failed to save the repository backup preference.",
-    selectedBackupExcluded: "{count} do not need backup",
-    backedLatest: "Backed up latest",
-    updatedNotBacked: "Updated, not backed up",
-    checkFailed: "Check failed",
-    unknown: "Unknown",
-    checkAll: "Check All",
-    backupUpdated: "Backup Updated",
-    backupSelected: "Backup Selected",
-    backupSelectedCount: "Backup Selected ({count})",
-    selectedOnOtherPages: "{count} selected on other pages",
-    selectAllFilteredRepositories: "Select all filtered repositories across all pages",
-    clearSelection: "Clear selection",
-    addRepository: "Add Repository",
-    settings: "Settings",
-    needBackup: "need backup",
-    search: "Search",
-    searchRepositories: "Search repository names...",
-    searchRepositoryNames: "Search repository names...",
-    searchSkills: "Search Skill names...",
-    searchSkillNames: "Search Skill names...",
-    searchPlugins: "Search plugin names...",
-    searchPluginNames: "Search plugin names...",
-    searchNotesReadme: "Search notes / README...",
-    searchSkillContent: "Search notes / SKILL.md / repository README...",
-    searchNotesPluginExcerpt: "Search notes / source excerpt...",
-    sourceRepositoryFilter: "Source repository",
-    allRepositories: "All repositories",
-    searchRepository: "Search repositories",
-    taskStarted: "Task started. Open Tasks to inspect progress.",
-    scanning: "Scanning...",
-    checking: "Checking...",
-    backingUp: "Backing up...",
-    adding: "Adding...",
-    installing: "Installing...",
-    updating: "Updating...",
-    deleting: "Deleting...",
-    restoring: "Restoring...",
-    retrying: "Retrying...",
-    saving: "Saving...",
-    validating: "Validating...",
-    clearing: "Clearing...",
-    repositoriesTitle: "Repositories",
-    repositoriesSubtitle: "Track remote SHA, backup status, and Skill recognition separately.",
-    all: "All",
-    skillRepos: "Skill repos",
-    generic: "Generic",
-    updated: "Updated",
-    neverBacked: "Never backed up",
-    repository: "Repository",
-    type: "Type",
-    ref: "Ref",
-    skills: "Skills",
-    remoteSha: "Remote SHA",
-    lastChecked: "Last Checked",
-    addedAt: "Added",
-    createdAt: "Added",
-    starredAt: "Starred at",
-    checkStatusLabel: "Check status",
-    lastBackup: "Last backup",
-    actions: "Actions",
-    backup: "Backup",
-    more: "Details",
-    close: "Close",
-    source: "Source",
-    sourceUrl: "Source URL",
-    defaultBranch: "Default branch",
-    remoteRevision: "Remote revision",
-    backupSnapshot: "Backup snapshot",
-    lastBackupSha: "Last backup SHA",
-    backupPath: "Backup path",
-    snapshotTime: "Snapshot time",
-    backupAudit: "Backup audit",
-    latestManifest: "Latest manifest summary",
-    noManifest: "No manifest record yet. ZIP, sha256, and manifest path appear after a backup completes.",
-    zipPath: "ZIP path",
-    sha256: "sha256",
-    manifestPath: "Manifest path",
-    backupHistory: "View backup history",
-    recognizedSkills: "Recognized Skills",
-    recognizedPlugins: "Recognized Plugins",
-    noPluginsFound: "No plugin install entries found.",
-    openPluginsManager: "Open in Plugins",
-    noSkillsFound: "No Skills found. Enable “Allow backups” to back up this ordinary repository.",
-    openSkillsManager: "Open in Skills Manager",
-    quickActions: "Quick actions",
-    backupNow: "Backup Now",
-    openBackupFolder: "Open Backup Folder",
-    pageSize: "Rows per page",
-    paginationRange: "{start}–{end} / {filtered}",
-    paginationFilteredSuffix: " (all {total})",
-    paginationPage: "Page {page} / {pages}",
-    firstPage: "First page",
-    previousPage: "Previous page",
-    nextPage: "Next page",
-    lastPage: "Last page",
-    viewGithub: "View on GitHub",
-    chooseBrowser: "Choose Browser",
-    copyLink: "Copy Link",
-    openGithub: "Open GitHub",
-    previewInApp: "Preview in App",
-    systemBrowser: "System Browser",
-    openUrlFailed: "Could not open link.",
-    urlCopied: "Link copied.",
-    installCommandCopied: "Install entry command copied.",
-    copyUnavailable: "Clipboard copy is unavailable in this environment.",
-    githubPreviewTitle: "GitHub Preview",
-    githubPreviewSubtitle: "Preview repository metadata and README in app; open the full page in a browser.",
-    githubPreviewLoading: "Loading GitHub repository information...",
-    githubPreviewFailed: "GitHub preview failed to load.",
-    githubPreviewReadmeMissing: "README could not be loaded. Open the full repository in a browser.",
-    retryOpen: "Retry",
-    viewReadme: "View README",
-    refreshReadme: "Refresh README",
-    readmeUnavailable: "README is unavailable.",
-    loading: "Loading...",
-    version: "Version",
-    skillOverview: "Skill overview",
-    description: "Description",
-    noDescription: "No description.",
-    noSkillMarkdown: "SKILL.md content not found.",
-    skillDetailUnavailable: "Skill detail is unavailable.",
-    pluginDetailUnavailable: "Plugin detail is unavailable.",
-    extractSkills: "Extract Skills",
-    recheckRepository: "Re-check Repository",
-    manifestPreview: "Manifest summary",
-    skillsTitle: "Skills",
-    skillsSubtitle: "Install and update extracted Skills without triggering repository backups.",
-    pluginsTitle: "Plugins",
-    pluginsSubtitle: "Inspect marketplace, CLI, and single-Skill install entries exposed by repositories. This identifies entries; it does not install them.",
-    pluginInstallEntryHint: "This is an install-entry recognition record, not proof that installation ran or passed a security review.",
-    plugin: "Plugin",
-    plugins: "Plugins",
-    pluginKind: "Plugin type",
-    installCommand: "Install command",
-    updateCommand: "Update command",
-    sourceExcerpt: "Source excerpt",
-    linkedSkills: "Linked Skills",
-    pluginOverview: "Plugin overview",
-    pluginInstallEntries: "Plugin install entries",
-    pluginSource: "Plugin source",
-    skillSources: "Skill sources",
-    rescanSources: "Re-check sources",
-    scanLocalSkills: "Scan Local Skills",
-    addLocalRepository: "Add Local Repository",
-    deleteSkill: "Delete",
-    deleteSkillTitle: "Delete Installed Skill",
-    deleteSkillText: "Deletion first moves the local directory into the app data deleted-skills backup area, then removes it from installed Skills.",
-    confirmDeleteSkill: "Backup and Delete",
-    restoreSkill: "Restore",
-    deletedSkills: "Deleted",
-    restoredSkill: "Skill restored.",
-    localSource: "Local source",
-    localRepository: "Local repository",
-    installedLocal: "Installed local",
-    notInstalled: "Not installed",
-    latest: "Latest",
-    installedCustomized: "Updated with local customizations",
-    updateAvailable: "Update available",
-    localModified: "Local modified",
-    updateConflict: "Update conflict",
-    handleConflict: "Handle conflict",
-    sourceUnavailable: "Source unavailable",
-    skill: "Skill",
-    sourceRepository: "Source repository",
-    path: "Path",
-    local: "Local",
-    remote: "Remote",
-    status: "Status",
-    update: "Update",
-    install: "Install",
-    recheckSource: "Re-check source",
-    noActionNeeded: "Up to date",
-    actionUnavailable: "Unavailable",
-    tasksTitle: "Tasks",
-    tasksSubtitle: "Inspect detection, backup, and Skill update work without hiding failures.",
-    success: "Success",
-    partial: "Partial",
-    failed: "Failed",
-    interrupted: "Interrupted",
-    target: "Target",
-    progress: "Progress",
-    taskSummary: "Summary",
-    retry: "Retry",
-    retryUnavailable: "This older task has no retry parameters. Run it again from its source page.",
-    retryOnlyFailed: "Only failed, partially successful, or interrupted tasks can be retried.",
-    copy: "Copy",
-    taskLog: "Task log",
-    taskAudit: "Task audit",
-    taskDetails: "Task details",
-    taskOperations: "Task actions",
-    settingsTitle: "Settings",
-    settingsSubtitle: "Save folder, sync and schedule changes here. AI, workspace and vault access are managed separately.",
-    settingsHelp: "These settings are stored locally.",
-    appearanceLanguage: "Appearance and language",
-    theme: "Theme",
-    lightTheme: "Light theme",
-    darkTheme: "Dark theme",
-    language: "Language",
-    chinese: "Chinese",
-    english: "English",
-    density: "Interface density",
-    comfortable: "Comfortable",
-    compact: "Compact",
-    backupRoot: "Backup root",
-    skillsRoot: "Skill library root",
-    skillLibraryRoot: "Skill library root",
-    defaultSyncTargets: "Default sync targets",
-    defaultSyncTargetsHelp: "Defaults to Claude Code and Codex. Antigravity App and IDE share one copy, also readable by the CLI.",
-    defaultSyncTargetsApplyHelp: "Save first. Future installs, updates and restores use the saved targets. Saving deletes nothing. Applying settings backs up and removes deselected copies, logs the task and keeps the library intact.",
-    syncBackupKeep: "Sync backups to keep",
-    syncInstalledSkills: "Apply sync settings to installed Skills",
-    syncingSkills: "Syncing",
-    syncTargets: "Sync targets",
-    syncTargetsInherited: "Inherited targets",
-    syncTargetsCustom: "Custom targets",
-    skillCustomTargetsHelp: "Custom targets apply immediately to this Skill. Removing a published target backs up that copy, removes it from the tool directory, and leaves the Skill library untouched.",
-    syncTargetsNone: "Library only",
-    publishedTargets: "Published to",
-    inheritDefaults: "Inherit defaults",
-    customTargets: "Custom",
-    syncTargetsSaved: "Sync targets saved.",
-    installedSkillsSynced: "Sync settings applied to installed Skills.",
-    localFolder: "Local folder",
-    saveRoot: "Save root",
-    chooseFolder: "Choose Folder",
-    backupRootHelp: "Stores source ZIP files, manifest.json, and task-log.jsonl.",
-    skillsRootHelp: "Installs, scans, and manages local Skills; tool directories are optional publish targets.",
-    helpBackupRoot: "Source ZIP files, manifest.json, and task-log.jsonl are written here.",
-    helpSkillsRoot: "Independent library folder for installing, scanning, and managing local Skills.",
-    helpAutoCheckInterval: "Interval for checking remote SHA while the app is open.",
-    helpScheduleForegroundOnly: "Schedules run only while the app is open; they do not continue after quitting.",
-    helpAutoBackupUpdatedOnly: "When enabled, only allowed repositories with unbacked updates or no previous backup are backed up.",
-    helpGithubTokenStorage: "Tokens are stored only in the secure system store, never in SQLite, manifests, or task logs.",
-    help: "Help",
-    githubRateLimitHelp: "GitHub checks prefer the repository-bound account and fall back to a verified account when none is bound. Unauthenticated requests are usually limited to 60 per hour; authenticated requests are usually 5,000 per hour. After a limit is exceeded, wait until the x-ratelimit-reset time before trying again. If you still see a 60/hour limit, this request actually used the anonymous quota; re-verify the token or check the secure system store.",
-    githubRateLimitResetAt: "Last rate limit reset time",
-    directoryReady: "Directory ready",
-    directoryInvalid: "Directory unavailable",
-    autoCheckInterval: "Auto-check interval",
-    githubAuthentication: "GitHub authentication",
-    p1Disabled: "P1 disabled",
-    authP1Text: "Tokens are stored only in the secure system store, never in SQLite, manifests, or task logs.",
-    githubWorkbenchSettingsText: "Account validation, repository refresh, Star actions, and tracking now happen in the GitHub workbench. Settings keep the security status without turning the token into a dead-end field.",
-    openGithubWorkbench: "Open GitHub Workbench",
-    tokenStatus: "Token status",
-    tokenConfigured: "Configured",
-    tokenNotConfigured: "Not configured",
-    tokenSavedUnverified: "Saved, unverified",
-    tokenVerified: "Verified",
-    tokenInvalid: "Validation failed",
-    lastVerified: "Last verified",
-    neverVerified: "Never verified",
-    configureToken: "Configure token",
-    tokenPlaceholder: "Paste GitHub token",
-    validateToken: "Validate token",
-    clearToken: "Clear token",
-    tokenSaved: "GitHub token saved.",
-    tokenSavedButValidationFailed: "GitHub token saved, but validation failed. Check permissions or network and retry.",
-    tokenValidated: "GitHub token validated.",
-    tokenCleared: "GitHub token cleared.",
-    schedule: "Schedules",
-    autoCheckEnabled: "Enable scheduled checks",
-    autoBackupEnabled: "Enable scheduled backups",
-    scheduleSavedOnly: "Runs while the app is open. It does not continue after the app is closed.",
-    nextRun: "Next run",
-    autoCheckForeground: "Auto-check: while open every",
-    aboutTitle: "About",
-    aboutVersion: "Version",
-    checkForUpdates: "Check for Updates",
-    checkingForUpdates: "Checking...",
-    updateCheckReady: "GitHub Release update checks are available.",
-    updateUnavailableInternalBuild: "Repository URL is not configured. Update checks are unavailable.",
-    updateUpToDate: "You are on the latest version.",
-    updateCheckFailed: "Update check failed.",
-    openProjectGithub: "Open GitHub",
-    projectGithubComingSoon: "Project GitHub URL is not configured in this build.",
-    allSystems: "All systems operational",
-    localBackupRoot: "Local backup root:",
-    change: "Change",
-    autoCheckDisabled: "Auto-check: disabled",
-    runningTasks: "Running Tasks",
-    details: "Details",
-    addAndScan: "Add and Scan",
-    cancel: "Cancel",
-    repositoryInput: "Repository URL or owner/repo",
-    note: "Note",
-    optionalNote: "Optional local note",
-    notePlaceholder: "Record purpose, context, install notes, or migration notes.",
-    saveNote: "Save Note",
-    clearNote: "Clear Note",
-    noteSaved: "Note saved.",
-    noteSaveFailed: "Could not save note.",
-    notesCount: "notes",
-    dataMigration: "Data Migration",
-    dataMigrationHelp: "Export GitHub metadata, repositories, Skills, plugins, and notes for machine migration or sharing.",
-    migrationIncludePrompts: "Include Prompt Library (v2 .srtmigration)",
-    migrationV1Hint: "Leave this off to export the legacy-compatible v1 JSON. Prompt content remains plaintext.",
-    migrationPromptSecretWarning: "Prompt bodies are written verbatim and in plaintext. App-managed Keychain tokens are excluded, but passwords or credentials pasted into a prompt body will be exported with it.",
-    migrationPromptSecretConfirm: "Prompt bodies will be written verbatim and in plaintext, including any passwords or credentials you pasted into them. Confirm the prompts contain no secrets that should not be shared. Continue?",
-    migrationConflictStrategy: "Prompt ID conflicts",
-    migrationKeepLocal: "Keep local",
-    migrationOverwrite: "Overwrite from package",
-    migrationDuplicate: "Import as copies",
-    migrationOverwriteConfirm: "Overwrite replaces the title, content, tags, and pinned state for prompts with the same ID. Continue?",
-    promptItems: "prompts",
-    exportData: "Export Data",
-    importData: "Import Data",
-    exporting: "Exporting...",
-    importing: "Importing...",
-    migrationTokenNote: "App-managed GitHub tokens, Keychain secrets, local Skill files, source ZIPs, and task logs are not migrated. Add tokens again on the new machine.",
-    migrationExported: "Migration package exported.",
-    migrationImported: "Migration package imported.",
-    migrationCancelled: "Migration cancelled.",
-    migrationFailed: "Migration operation failed.",
-    detectionPreview: "Detection preview",
-    detectionPreviewText: "SKILL.md identifies a Skill repository. Existing GitHub notes are kept. Edit them in the details pane.",
-    firstRepositoryTitle: "Add your first repository",
-    firstRepositoryText: "Start with a GitHub repository. Generic repositories can be backed up, and Skills appear only after SKILL.md is detected.",
-    noFilteredRepositoriesTitle: "No matching repositories",
-    noFilteredRepositoriesText: "Adjust the search or filter, or add another repository.",
-    firstSkillTitle: "No Skills recognized yet",
-    firstSkillText: "When a repository scan finds SKILL.md, install, update, and local-change risk controls appear here.",
-    noFilteredSkillsTitle: "No matching Skills",
-    noFilteredSkillsText: "Change the status filter or re-check source repositories.",
-    firstPluginTitle: "No plugin install entries yet",
-    firstPluginText: "After a repository re-check, common README or plugin-manifest install entries appear here.",
-    noFilteredPluginsTitle: "No matching plugin entries",
-    noFilteredPluginsText: "Adjust the search or return to repositories to re-check sources.",
-    firstTaskTitle: "No task records yet",
-    firstTaskText: "Remote checks, ZIP backups, and Skill installs or updates will be logged here.",
-    noFilteredTasksTitle: "No matching tasks",
-    noFilteredTasksText: "Change the task status filter to inspect history.",
-    backupSelectedTitle: "Backup Selected",
-    backupUpdatedTitle: "Backup Updated",
-    willBeBackedUp: "will be backed up",
-    targetRepositories: "Target repositories",
-    checkFailedSkipped: "check failed skipped",
-    outputDirectory: "Output directory",
-    outputDirectoryText: "ZIP files and manifest.json will be generated. Token values are never written.",
-    confirmBackup: "Confirm Backup",
-    backupCreated: "Backup task created. Successful items update after manifest writing completes.",
-    remoteRefreshed: "Remote state refreshed. Failed repositories kept their last known SHA.",
-    repoExists: "This repository and ref are already tracked.",
-    repoAddedSkill: "added as a skill repo.",
-    repoAddedGeneric: "added as a generic repo.",
-    installedSkill: "installed to the Skill library.",
-    sourceUnavailableToast: "Source unavailable. Re-check the repository before updating this Skill.",
-    skillUpdated: "updated locally. Repository backup was not triggered.",
-    localSkillConflictTitle: "Skill update conflict",
-    localSkillConflictText: "The update did not run. This Skill has local changes that differ from the new remote version. To avoid overwriting them, the app stopped. Use Agent tools to handle the files, then return here and re-check.",
-    agentConflictGuidance: "The app will not install, overwrite, or merge files for you. Open the library folder and use Codex, Claude Code, or other Agent tools to inspect the differences and complete the update.",
-    openLocalFolder: "Open local folder",
-    recheckConflict: "Re-check",
-    handleLater: "Handle later",
-    confirmAgentUpdate: "Confirm Agent update",
-    verificationResult: "Verification result",
-    verificationPending: "Waiting for local update",
-    conflictReadyCustomized: "Local files changed and are stable. Confirm that you completed the update with Agent.",
-    conflictReadyLatest: "Local files match the target version. Confirm completion.",
-    conflictUnchanged: "No file change was detected yet. Complete the local update, then re-check.",
-    conflictStale: "The remote target SHA changed. Re-check against the new target before confirming.",
-    conflictQualityLimit: "Verification only checks file changes and the target SHA. It cannot prove merge quality.",
-    conflictHashes: "Conflict fingerprints",
-    currentLocalHash: "Current local hash",
-    remoteHash: "Target hash",
-    conflictDetected: "Local changes were detected. The update paused without changing local files.",
-    conflictOpenedFolder: "Requested the Skill library folder to open.",
-    conflictVerified: "Verification finished. Review the result and confirm explicitly.",
-    conflictStillWaiting: "No stable update can be confirmed yet. Continue the local work, then re-check.",
-    conflictRemoteChanged: "The remote target changed. Rework and re-check against the new SHA.",
-    conflictTargetRefreshed: "Loaded the new remote target. Continue using the target SHA shown in the dialog.",
-    conflictConfirmedLatest: "Confirmed. The local Skill matches the target version.",
-    conflictConfirmedCustomized: "Customized update confirmed. This only verifies file changes and target SHA.",
-    conflictLoadFailed: "Could not load the Skill update conflict.",
-    conflictVerifyFailed: "Could not verify the local Skill. Try again.",
-    conflictConfirmFailed: "Could not confirm the local Skill update. Re-check it.",
-    conflictInspectorTitle: "Update needs your attention",
-    waitingUser: "Waiting for user",
-    waitingUserTask: "Tasks waiting for you",
-    retryAdded: "Task retried.",
-    retryRejected: "This task cannot be retried.",
-    taskCopied: "Task details and logs copied.",
-    taskCopyFailed: "Copy failed. Retry or select and copy the log manually.",
-    taskFailed: "The task failed. See its details.",
-    taskSessionOnly: "These failure details are only kept in this session. Copy them and run the action again from its source page.",
-    taskId: "Task ID",
-    taskFailures: "Failure details",
-    taskLogUnavailable: "No detailed log was saved for this historical task. Run the action again from its source page to collect diagnostics.",
-    rootSaved: "Backup root saved.",
-    settingsSaved: "Settings saved.",
-    saveSettings: "Save Settings",
-    localSkillsScanned: "Local Skills scanned.",
-    localRepositoryAdded: "Local repository added and scanned.",
-    skillDeleted: "Skill moved to deleted-skills.",
-    noRunningTasks: "No tasks are currently running.",
-    githubTitle: "GitHub",
-    githubSubtitle: "Browse accessible repositories, private repositories, and starred projects, then track what matters.",
-    refreshGithub: "Refresh GitHub",
-    refreshing: "Refreshing...",
-    githubNoAccountTitle: "Add GitHub account",
-    githubNoAccountText: "Paste a token with repository read access to browse private repos, starred projects, and tracked sources.",
-    addGithubAccountTitle: "Add GitHub account",
-    githubTokenSecurityNote: "Tokens are stored only in the secure system store, never in SQLite, manifests, or task logs.",
-    addAccount: "Add account",
-    githubAll: "All",
-    githubPersonalPublic: "Personal public",
-    githubPersonalPrivate: "Personal private",
-    githubPrivate: "Private",
-    githubPublic: "Public",
-    githubStarred: "Starred",
-    githubTracked: "Tracked",
-    visibility: "Visibility",
-    stars: "Stars",
-    languageLabel: "Language",
-    tracked: "Tracked",
-    notTracked: "Not tracked",
-    star: "Star",
-    unstar: "Unstar",
-    track: "Track",
-    untrack: "Untrack",
-    notStarred: "Not starred",
-    githubNoReposTitle: "No GitHub catalog yet",
-    githubNoReposText: "Refresh GitHub to list accessible repositories and starred projects.",
-    githubAccount: "GitHub account",
-    account: "Account",
-    permissions: "Permissions",
-    deleteAccount: "Delete account",
-  },
-};
-
-export function getCopy(language: string, key: string) {
-  const localized = COPY[language === "zh" ? "zh" : "en"] as Record<string, string>;
-  const english = COPY.en as Record<string, string>;
-  return localized[key] || english[key] || key;
-}
+export { getCopy };
 
 function formatCopy(template: string, values: Record<string, string | number>) {
   return Object.entries(values).reduce(
@@ -1487,6 +576,10 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   );
   const desktopRuntime = appService.runtime === "tauri";
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [showProjects, setShowProjects] = useState(false);
+  const [showConversion, setShowConversion] = useState(false);
+  const distribution = appService.skillDistribution;
+  const projectsOpen = activeTab === "skills" && showProjects && Boolean(distribution);
   const [promptDirty, setPromptDirty] = useState(false);
   const [credentialDirty, setCredentialDirty] = useState(false);
   const credentialLeaveGuard = useRef<(() => Promise<boolean>) | null>(null);
@@ -1605,8 +698,26 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     };
   }
 
+  function canLeaveSkillWork() {
+    if (!document.querySelector('[data-skill-busy="true"]')) return true;
+    showToast(language === "zh" ? "请等待技能操作完成，或先取消导出。" : "Wait for the skill operation to finish, or cancel the export.");
+    return false;
+  }
+
+  function switchSkillPage(projects: boolean) {
+    if (projects === showProjects || !canLeaveSkillWork()) return;
+    if (draftBlocked) {
+      showToast(language === "zh" ? "请先保存或放弃当前备注。" : "Save or discard the current note first.");
+      return;
+    }
+    if (projects) closeActiveInspector();
+    setShowProjects(projects);
+  }
+
   async function switchActiveTab(nextTab: string) {
     if (nextTab === activeTab) return;
+    if (activeTab === "skills" && !canLeaveSkillWork()) return;
+    if (nextTab === "skills") setShowProjects(false);
     if (activeTab === "credentials" && credentialLeaveGuard.current && !await credentialLeaveGuard.current()) return;
     if (activeTab === "credentials") setCredentialDirty(false);
     if (activeTab === "prompts" && promptLeaveGuard.current) {
@@ -1658,7 +769,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!promptDirty && !credentialDirty && !document.querySelector('[data-guard-close="true"]')) return;
+      if (!promptDirty && !credentialDirty && !document.querySelector('[data-guard-close="true"], [data-skill-busy="true"]')) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1668,6 +779,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     let unlisten: (() => void) | undefined;
     if (desktopRuntime) {
       void getCurrentWindow().onCloseRequested(async (event) => {
+        if (!canLeaveSkillWork()) { event.preventDefault(); return; }
         if (document.querySelector('[data-guard-close="true"]') && !window.confirm(language === "zh"
           ? "AI 操作尚未完成或有未保存的修改。退出会丢失草稿，已发出的请求仍可能计费。确定退出？"
           : "AI work is pending or unsaved. Quit and discard drafts? Sent requests may still be billed.")) {
@@ -1939,6 +1051,22 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       return skillSort.key === "name" && skillSort.direction === "desc" ? -compared : compared;
     });
   }, [skills, repositories, language, skillSearch, skillContentSearch, skillRepoQuery, skillFilter, skillSort]);
+
+  const links = useSkillLinks({
+    skills, service: distribution, active: activeTab === "skills" && !projectsOpen,
+    language, notify: showToast, store: handleSkillAction,
+  });
+
+  async function refreshAfterExport() {
+    workspaceController.invalidate(true);
+    const current = workspaceController.snapshot();
+    const next = await appService.refreshWorkspace(current);
+    if (workspaceController.snapshot().skills !== current.skills) return;
+    setSkills(next.skills);
+    setRepositories(next.repositories);
+    setPlugins(next.plugins);
+    setTasks(next.tasks);
+  }
 
   const filteredPlugins = useMemo(() => {
     const visible = plugins.filter((plugin) =>
@@ -2834,18 +1962,18 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   async function handleSkillAction(skill: UiSkill) {
     if (["installed-latest", "installed-customized"].includes(skill.status)) {
       showToast(t("noActionNeeded"));
-      return;
+      return false;
     }
     if (skill.status === "source-unavailable") {
       showToast(t("sourceUnavailableToast"));
-      return;
+      return false;
     }
     if (skill.status === "update-conflict") {
       await openSkillConflict(skill);
-      return;
+      return false;
     }
     const actionKey = `skillAction:${skill.id}`;
-    if (isPending(actionKey)) return;
+    if (isPending(actionKey)) return false;
     const optimisticTaskId = beginOptimisticTask(actionKey, {
       kind: skill.installed ? "Update Skill" : "Install Skill",
       target: skill.name,
@@ -2856,8 +1984,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         const outcome = skill.installed
           ? await api.updateSkill(skill.id)
           : await api.installSkill(skill.id);
-        const nextTasks = await api.listTasks();
         setSkills(outcome.skills);
+        const nextTasks = await api.listTasks();
         setTasks(nextTasks);
         if (outcome.kind === "conflict") {
           setActiveSkillConflict(outcome.conflict);
@@ -2867,6 +1995,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
           setActiveSkillConflict((conflict) => conflict?.skillId === skill.id ? null : conflict);
           showToast(skill.installed ? `${skill.name} ${t("skillUpdated")}` : `${skill.name} ${t("installedSkill")}`);
         }
+        setActionPending(actionKey, false);
+        return outcome.kind !== "conflict" && outcome.skills.some(item => item.id === skill.id && item.installed);
       } catch (error: unknown) {
         if (errorCode(error) === "local_skill_modified") {
           finishOptimisticTask(actionKey, optimisticTaskId);
@@ -2874,10 +2004,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         } else {
           failOptimisticTask(actionKey, optimisticTaskId, error, "sourceUnavailableToast");
         }
-        return;
+        return false;
       }
-      setActionPending(actionKey, false);
-      return;
     }
     if (!skill.installed) {
       setSkills((items) =>
@@ -2895,12 +2023,12 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       );
       showToast(`${skill.name} ${t("installedSkill")}`);
       finishOptimisticTask(actionKey, optimisticTaskId);
-      return;
+      return true;
     }
     if (["local-modified", "update-conflict"].includes(skill.status)) {
       finishOptimisticTask(actionKey, optimisticTaskId);
       await openSkillConflict(skill);
-      return;
+      return false;
     }
     setSkills((items) =>
       items.map((item) =>
@@ -2925,6 +2053,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     });
     showToast(`${skill.name} ${t("skillUpdated")}`);
     finishOptimisticTask(actionKey, optimisticTaskId);
+    return true;
   }
 
   async function requestOpenSkillFolder(skillId: string) {
@@ -3155,6 +2284,13 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   }
 
   async function openSkillDetail(skill: UiSkill | PluginSkillSummary) {
+    if (activeTab === "plugins") {
+      setSkillSearch("");
+      setSkillContentSearch("");
+      setSkillRepoQuery("");
+      setSkillFilter("all");
+      setShowProjects(false);
+    }
     const requestedSkillId = skill.id;
     skillDetailRequestRef.current = requestedSkillId;
     setSelectedSkillId(skill.id);
@@ -3344,7 +2480,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
       <section
         className={`workspace ${
-          activeTab === "settings" || activeTab === "github" || activeTab === "prompts" || activeTab === "credentials"
+          activeTab === "skills" && distribution ? projectsOpen ? "skill-workspace projects-open" : "skill-workspace"
+          : activeTab === "settings" || activeTab === "github" || activeTab === "prompts" || activeTab === "credentials"
             ? "settings-workspace"
             : ""
         } ${activeTab === "prompts" || activeTab === "credentials" ? "prompts-workspace" : ""}`}
@@ -3354,7 +2491,23 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
             : undefined
         }
       >
-        {activeTab !== "settings" && activeTab !== "github" && activeTab !== "prompts" && activeTab !== "credentials" && (
+        {activeTab === "skills" && distribution && (
+          <div className="skill-subnav" data-skill-busy={links.pending.size > 0}>
+            <div className="segmented" role="group" aria-label={language === "zh" ? "技能视图" : "Skill views"}>
+              <button type="button" className={!projectsOpen ? "selected" : ""} aria-pressed={!projectsOpen}
+                onClick={() => switchSkillPage(false)}>{language === "zh" ? "全部技能" : "All skills"}</button>
+              <button type="button" className={projectsOpen ? "selected" : ""} aria-pressed={projectsOpen}
+                onClick={() => switchSkillPage(true)}>{language === "zh" ? "项目文件夹" : "Project folders"}</button>
+            </div>
+            {!projectsOpen && links.failed && <Button onClick={links.refresh}>
+              {language === "zh" ? "重新检查链接" : "Retry link check"}
+            </Button>}
+            {!projectsOpen && <Button onClick={() => setShowConversion(true)} disabled={links.pending.size > 0}>
+              {language === "zh" ? "整理旧版副本" : "Review legacy copies"}
+            </Button>}
+          </div>
+        )}
+        {!projectsOpen && activeTab !== "settings" && activeTab !== "github" && activeTab !== "prompts" && activeTab !== "credentials" && (
           <Toolbar
             activeTab={activeTab}
             search={search}
@@ -3455,8 +2608,12 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
             />
           )}
 
+          {projectsOpen && distribution && <SkillProjects service={distribution} skills={skills}
+            language={language} onRefresh={refreshAfterExport} />}
           {activeTab === "skills" && (
             <SkillsView
+              hidden={projectsOpen}
+              links={distribution ? links : undefined}
               draftBlocked={draftBlocked}
               draftNotes={aiEnabled && skillFilter !== "deleted" ? () => openAiNotes(filteredSkills, "batch") : undefined}
               skills={filteredSkills}
@@ -3464,7 +2621,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
               setSkillFilter={setSkillFilter}
               skillSort={skillSort}
               setSkillSort={setSkillSort}
-              handleSkillAction={handleSkillAction}
+              handleSkillAction={skill => { void handleSkillAction(skill); }}
               openSkillConflict={openSkillConflict}
               openSkillDetail={openSkillDetail}
               setActiveTab={switchActiveTab}
@@ -3570,6 +2727,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
           )}
           {activeTab === "skills" && selectedSkill && (
             <SkillInspector
+              links={distribution ? links : undefined}
               singleAction={selectedSkill.status !== "deleted" && !skillDetailLoading && singleNote({
                 ...selectedSkill, note: skillDetail?.note ?? selectedSkill.note,
               })}
@@ -3584,7 +2742,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
               setInspectorRepoId={setInspectorRepoId}
               repositories={repositories}
               availableSyncTargets={availableSyncTargets}
-              defaultSyncTargets={running?.defaultSyncTargets || []}
+              defaultSyncTargets={(running?.defaultSyncTargets || []).filter(copyTarget)}
               updateSkillSyncTargets={updateSkillSyncTargets}
               openSkillConflict={openSkillConflict}
               recheckSkillConflict={recheckSkillConflictFromInspector}
@@ -3633,6 +2791,9 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         )}
       </section>
 
+      {links.dialog}
+      {showConversion && distribution && <SkillConversion service={distribution} zh={language === "zh"}
+        refresh={links.refresh} onClose={() => setShowConversion(false)} />}
       <footer className="statusbar">
         <span className="system-ok" />
         <span>{t("allSystems")}</span>
@@ -4565,6 +3726,8 @@ function NoteEditor({ actionKey, isPending, note, onChange, onClear, onSave, t, 
 }
 
 export function SkillsView({
+  links,
+  hidden,
   draftNotes,
   draftBlocked,
   skills,
@@ -4652,7 +3815,7 @@ export function SkillsView({
   }
 
   return (
-    <section className={`main-pane has-subfilter ${hasInspector ? "" : "single"}`}>
+    <section hidden={hidden} className={`main-pane has-subfilter skills-main ${hasInspector ? "" : "single"}`}>
       <div className="pane-header">
         <div>
           <div className="ds-title">
@@ -4724,9 +3887,11 @@ export function SkillsView({
                       <strong>{skill.name}</strong>
                       <span className="subtext">{skillDescription(skill, language)}</span>
                       {skill.note && <span className="subtext note-preview">{skill.note}</span>}
-                      <span className="subtext">
-                        {t("syncTargets")}: {syncTargetSummary(skill.resolvedSyncTargets || [], availableSyncTargets, language)}
-                      </span>
+                      {links && <SkillLinkControls skill={skill} control={links}
+                        disabled={isPending(`skillAction:${skill.id}`) || isPending(`deleteSkill:${skill.id}`)} />}
+                      {skill.resolvedSyncTargets?.some(copyTarget) && <span className="subtext">
+                        {t("syncTargets")}: {syncTargetSummary(skill.resolvedSyncTargets.filter(copyTarget), availableSyncTargets, language)}
+                      </span>}
                     </td>
                     <td>
                       <Tag value={sourceLabel(skill, language)} tone="source-chip" language={language} />
@@ -4745,7 +3910,7 @@ export function SkillsView({
                         <button
                           aria-label={`${primaryAction.label}: ${skill.name}`}
                           disabled={
-                            primaryAction.disabled ||
+                            primaryAction.disabled || links?.pending.has(skill.id) ||
                             isPending(`skillAction:${skill.id}`) ||
                             isPending(`restoreSkill:${skill.id}`)
                           }
@@ -4772,7 +3937,7 @@ export function SkillsView({
                         {skill.canDelete && (
                           <button
                             aria-label={`${t("deleteSkill")}: ${skill.name}`}
-                            disabled={isPending(`deleteSkill:${skill.id}`)}
+                            disabled={links?.pending.has(skill.id) || isPending(`deleteSkill:${skill.id}`)}
                             onClick={() => setModal({ type: "delete-skill", skillId: skill.id })}
                             title={`${t("deleteSkill")}: ${skill.name}`}
                             type="button"
@@ -4801,6 +3966,7 @@ export function SkillsView({
 }
 
 function SkillInspector({
+  links,
   onNoteDirty,
   singleAction,
   skill,
@@ -4826,9 +3992,9 @@ function SkillInspector({
 }: SkillInspectorProps) {
   const activeDetail = detail || skill;
   const syncMode = activeDetail.syncTargetsMode || "inherit";
-  const customTargets = activeDetail.syncTargets || [];
+  const customTargets = (activeDetail.syncTargets || []).filter(copyTarget);
   const resolvedTargets = syncMode === "custom" ? customTargets : defaultSyncTargets;
-  const publishedTargets = activeDetail.publishedTargets || skill.publishedTargets || [];
+  const publishedTargets = (activeDetail.publishedTargets || skill.publishedTargets || []).filter(copyTarget);
   const syncPending = isPending?.(`syncTargets:${skill.id}`);
   const [noteDraft, setNoteDraft] = useState(activeDetail.note || "");
 
@@ -4892,6 +4058,10 @@ function SkillInspector({
         </div>
       </Section>
 
+      {links && skill.status !== "deleted" && <Section title={language === "zh" ? "工具链接" : "Tool links"}>
+        <SkillLinkControls skill={skill} control={links}
+          disabled={isPending(`skillAction:${skill.id}`) || isPending(`deleteSkill:${skill.id}`)} />
+      </Section>}
       <Section title={t("syncTargets")}>
         <div className="segmented compact-segmented" role="group" aria-label={t("syncTargets")}>
           <button

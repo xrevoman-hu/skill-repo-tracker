@@ -1039,44 +1039,42 @@ a {
   width: 118px;
 }
 
-.skills-table th:nth-child(1),
-.skills-table td:nth-child(1) {
-  width: 30%;
+.skills-table {
+  min-width: 930px;
 }
 
-.skills-table th:nth-child(2),
-.skills-table td:nth-child(2) {
-  width: 78px;
+.skills-table tr > :nth-child(1) {
+  width: 23%;
 }
 
-.skills-table th:nth-child(3),
-.skills-table td:nth-child(3) {
-  width: 180px;
+.skills-table tr > :nth-child(2),
+.skills-table tr > :nth-child(6) {
+  width: 8%;
 }
 
-.skills-table th:nth-child(4),
-.skills-table td:nth-child(4) {
-  width: 112px;
+.skills-table tr > :nth-child(3) {
+  width: 13%;
 }
 
-.skills-table th:nth-child(5),
-.skills-table td:nth-child(5) {
-  width: 140px;
+.skills-table tr > :nth-child(4),
+.skills-table tr > :nth-child(5),
+.skills-table tr > :nth-child(7) {
+  width: 10%;
 }
 
-.skills-table th:nth-child(6),
-.skills-table td:nth-child(6) {
-  width: 108px;
+.skills-table tr > :nth-child(8) {
+  width: 18%;
 }
 
-.skills-table th:nth-child(7),
+.skills-table td:nth-child(2),
 .skills-table td:nth-child(7) {
-  width: 76px;
+  padding-inline: 5px;
 }
 
-.skills-table th:nth-child(8),
-.skills-table td:nth-child(8) {
-  width: 188px;
+.skills-table td .tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .plugins-table th:nth-child(1),
@@ -1147,18 +1145,18 @@ a {
 
 .skills-table .row-actions {
   justify-content: flex-start;
-  flex-wrap: nowrap;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .skills-table .row-actions button {
   min-width: 0;
-  padding: 4px 8px;
+  padding: 4px 5px;
 }
 
 .skill-source-filter {
   display: grid;
-  grid-template-columns: minmax(260px, 420px);
+  grid-template-columns: minmax(240px, 420px);
   align-items: end;
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);

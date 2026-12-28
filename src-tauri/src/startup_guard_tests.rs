@@ -503,7 +503,7 @@ fn non_filesystem_settings_update_is_clamped_without_taking_the_filesystem_lock(
             backup_root: None,
             skills_root: None,
             skill_library_root: None,
-            default_sync_targets: Some(vec!["codex".into(), "claude".into()]),
+            default_sync_targets: Some(vec!["hermes".into(), "opencode".into()]),
             sync_backup_keep: Some(500),
             auto_check_interval: Some(1),
             auto_check_enabled: Some(true),
@@ -515,7 +515,7 @@ fn non_filesystem_settings_update_is_clamped_without_taking_the_filesystem_lock(
     )
     .unwrap();
 
-    assert_eq!(settings.default_sync_targets, vec!["claude", "codex"]);
+    assert_eq!(settings.default_sync_targets, vec!["opencode", "hermes"]);
     assert_eq!(settings.sync_backup_keep, 50);
     assert_eq!(settings.auto_check_interval, 15);
     assert!(settings.auto_check_enabled);

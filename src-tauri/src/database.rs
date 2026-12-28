@@ -13,6 +13,7 @@ const CORE_SCHEMA_BASELINE_VERSION: i64 = 1;
 const CORE_SCHEMA_BASELINE_NAME: &str = "legacy-v1.2.2-baseline";
 const BACKUP_PREFERENCE_VERSION: i64 = 2;
 const BACKUP_PREFERENCE_NAME: &str = "repository-backup-preference";
+const DISTRIBUTION_NAME: &str = "skill-projects-and-links";
 const MIGRATION_SAVEPOINT: &str = "skill_repo_tracker_core_migration";
 
 pub(super) fn database_path_for_run(data_dir: &Path) -> Result<(PathBuf, bool), AppError> {
@@ -48,13 +49,17 @@ pub(super) fn database_path_for_run(data_dir: &Path) -> Result<(PathBuf, bool), 
 
 /// Reject unknown or rewritten history before startup mutates the database.
 pub(super) fn preflight_core_schema(conn: &Connection) -> Result<(), AppError> {
+    checked_core_version(conn).map(|_| ())
+}
+
+fn checked_core_version(conn: &Connection) -> Result<i64, AppError> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations')",
         [],
         |row| row.get(0),
     )?;
     if !exists {
-        return Ok(());
+        return Ok(0);
     }
     let mut statement =
         conn.prepare("SELECT version, name FROM schema_migrations ORDER BY version")?;
@@ -64,7 +69,9 @@ pub(super) fn preflight_core_schema(conn: &Connection) -> Result<(), AppError> {
     let expected = [
         (CORE_SCHEMA_BASELINE_VERSION, CORE_SCHEMA_BASELINE_NAME),
         (BACKUP_PREFERENCE_VERSION, BACKUP_PREFERENCE_NAME),
+        (3, DISTRIBUTION_NAME),
     ];
+    let mut current = 0;
     for (index, row) in rows.enumerate() {
         let (version, name) = row?;
         if expected.get(index).copied() != Some((version, name.as_str())) {
@@ -74,8 +81,9 @@ pub(super) fn preflight_core_schema(conn: &Connection) -> Result<(), AppError> {
                 format!("version={version} name={name}"),
             ));
         }
+        current = version;
     }
-    Ok(())
+    Ok(current)
 }
 
 /// Published migrations remain immutable; every upgrade shares one savepoint.
@@ -83,7 +91,11 @@ pub(super) fn run_core_migrations(
     conn: &Connection,
     legacy_upgrade: impl FnOnce(&Connection) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    preflight_core_schema(conn)?;
+    // Only this entry point verifies the physical schema. Snapshot and prompt
+    // preflights need the ledger only, so a normal startup scans skills once.
+    if checked_core_version(conn)? == 3 {
+        return crate::skill_schema::validate_distribution(conn);
+    }
     conn.execute_batch(&format!("SAVEPOINT {MIGRATION_SAVEPOINT}"))?;
     let result = (|| {
         conn.execute_batch(
@@ -124,7 +136,18 @@ pub(super) fn run_core_migrations(
                 params![BACKUP_PREFERENCE_VERSION, BACKUP_PREFERENCE_NAME, utc_now()],
             )?;
         }
-        Ok(())
+        if !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=3)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            crate::skill_schema::migrate_distribution(conn)?;
+            conn.execute(
+                "INSERT INTO schema_migrations(version,name,applied_at) VALUES (3,?1,?2)",
+                params![DISTRIBUTION_NAME, utc_now()],
+            )?;
+        }
+        crate::skill_schema::validate_distribution(conn)
     })();
 
     match result {
@@ -408,7 +431,7 @@ mod tests {
             get_setting(&conn, "skill_library_root").unwrap(),
             Some(path_string(&library_root))
         );
-        assert_eq!(sync_targets_from_db(&conn).unwrap(), ["claude", "codex"]);
+        assert!(sync_targets_from_db(&conn).unwrap().is_empty());
     }
 
     #[test]
@@ -438,7 +461,8 @@ mod tests {
             rows,
             vec![
                 (1, CORE_SCHEMA_BASELINE_NAME.to_string()),
-                (2, BACKUP_PREFERENCE_NAME.to_string())
+                (2, BACKUP_PREFERENCE_NAME.to_string()),
+                (3, DISTRIBUTION_NAME.to_string())
             ]
         );
     }

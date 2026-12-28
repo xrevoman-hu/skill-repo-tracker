@@ -86,3 +86,8 @@ Builder/plugin/setup/event hook、文件系统 primitive 与外部 `Command` 调
 retiring 和原因，再在后续 PR 删除记录。系统浏览器打开的用户 URL 不算应用自身网络 host，
 但仍必须经过 URL scheme/intent 校验；除前述凭据宿主及原件检查外，只允许结构固定的 macOS
 `open -a <validated browser> <validated URL>`。
+
+ADR 0020 允许桌面按技能读取和更改 Codex、Claude Code 的受管链接，集中预览和整理旧副本，
+维护本机项目清单并通过原生保存框导出 ZIP。工具根由后端固定解析。WebView 仅提交技能或清单
+标识、观测版本、操作选择和操作标识，不能提供源目录、输出路径、任意链接或命令。
+项目导出复用 GitHub adapter，沿用原有网络主机与授权范围。MCP 不增加对应的调用入口。

@@ -3,11 +3,17 @@
 本清单是人工验收视图，不是第二套发布脚本。唯一可执行合同、local/remote phase 和 manifest
 交接命令只维护在 [testing-release Rule](rules/testing-release.md)；这里不得复制命令。
 
-本清单适用于 [v1.5.0](releases/v1.5.0.md)，应用版本为 `1.5.0`。单服务接入的候选检查对应 `v1.5.0-rc.3`，
+本清单适用于 [v2.0.0](releases/v2.0.0.md)，应用版本为 `2.0.0`。单服务接入的历史候选检查对应 `v1.5.0-rc.3`，
 凭据 GUI 的历史验收仍绑定 `v1.4.0-rc.4`。详见[分版本验收记录](credential-vault.md#验收状态)。
-正式资产为 `Skill.Repo.Tracker_1.5.0_aarch64.dmg`，下载与发布状态以对应
-[Release 页面](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v1.5.0)为准。
+目标资产为 `Skill.Repo.Tracker_2.0.0_aarch64.dmg`，下载与发布状态以
+[Release 列表](https://github.com/xrevoman-hu/skill-repo-tracker/releases)为准。
 以下条目是验收要求，每层结果以对应执行记录为准。
+
+## 数据库升级验收
+
+- 按[升级提示词](releases/v2.0.0.md)核对同机路径、备份与恢复。先在副本演练，验收不读取凭据内容。
+- 分别检查旧库首次升级与已升级开发库重开。比对原有各表的旧字段、主键和关联，确认快照可读、实例标识稳定、项目成员仍可解析。检查技能文件、链接及历史发布记录未被擅自改变。
+- 验证未来版本和关键结构不完整的库在写入前被拒绝。保留新写入，回退时使用匹配的旧应用和旧库。
 
 ## 1. 授权与来源
 

@@ -140,6 +140,46 @@
     ],
     "tauriCommands": [
       {
+        "id": "skill_conversion::apply_skill_conversion",
+        "status": "active",
+        "purpose": "Back up and convert confirmed legacy copies with per-item recovery."
+      },
+      {
+        "id": "skill_conversion::preview_skill_conversion",
+        "status": "active",
+        "purpose": "Inspect existing registered copies without modifying either tool."
+      },
+      {
+        "id": "skill_export::export_skill_folder",
+        "status": "active",
+        "purpose": "Ask for a native ZIP destination and package verified selected skills."
+      },
+      {
+        "id": "skill_export::skill_operation_status",
+        "status": "active",
+        "purpose": "Inspect or request cancellation of an identified local export."
+      },
+      {
+        "id": "skill_links::list_skill_links",
+        "status": "active",
+        "purpose": "Observe the identities and ownership of the two tool links for visible library skills."
+      },
+      {
+        "id": "skill_links::set_skill_link",
+        "status": "active",
+        "purpose": "Apply one explicit link or unlink request with an observed identity."
+      },
+      {
+        "id": "skill_projects::list_skill_folders",
+        "status": "active",
+        "purpose": "List local project folders and resolve saved member references."
+      },
+      {
+        "id": "skill_projects::save_skill_folder",
+        "status": "active",
+        "purpose": "Persist one versioned local folder edit without installing skills."
+      },
+      {
         "id": "agent::agent_session",
         "status": "active",
         "purpose": "Opt in to the local workspace for this run and copy client setup instructions (ADR 0017)."
@@ -1012,6 +1052,16 @@
     ],
     "rustTaskSites": [
       {
+        "id": "src-tauri/src/skill_export.rs:tauri::async_runtime::spawn_blocking:confirm#1",
+        "status": "active",
+        "purpose": "Show the native export confirmation outside the async executor and all application locks."
+      },
+      {
+        "id": "src-tauri/src/skill_export.rs:tauri::async_runtime::spawn_blocking:select#1",
+        "status": "active",
+        "purpose": "Show the native export save dialog outside the async executor and all application locks."
+      },
+      {
         "id": "src-tauri/src/agent_bridge.rs:std::thread::spawn:start#1",
         "status": "active",
         "purpose": "One serial workspace listener only during an opt-in desktop session, terminated on revocation or process exit (ADR 0017)."
@@ -1093,6 +1143,376 @@
       }
     ],
     "rustPathSites": [
+      {
+        "id": "src-tauri/src/skill_index.rs:Path::canonicalize:allow_cleanup#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:Path::canonicalize:allow_cleanup#2",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:rusqlite::Connection::open:snapshot_before_upgrade#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/sync_targets.rs:fs::read_dir:verify#1",
+        "status": "active",
+        "purpose": "Check every entry of a legacy copy backup before allowing rotation."
+      },
+      {
+        "id": "src-tauri/src/lib.rs:Path::canonicalize:prepare_dir_replacement_from_source#1",
+        "status": "active",
+        "purpose": "Check existing installation and restore targets before changing skill files."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:fs::canonicalize:capture#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:fs::canonicalize:verify_parent#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:fs::metadata:protect#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:fs::symlink_metadata:protect#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:fs::symlink_metadata:verify_parent#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:libc::linkat:publish_exclusive#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::is_dir:verify#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:capture#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:create#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:file_stamp#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:publish#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:reconcile#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:reconcile#2",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_output.rs:Path::metadata:reopen#1",
+        "status": "active",
+        "purpose": "Bind, verify and exclusively publish the selected ZIP within its original directory."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:File::from_raw_fd:open_regular#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:fs::read_dir:write_to#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:libc::openat:open_regular#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::is_dir:read_archive#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::is_dir:read_directory#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::is_file:open_regular#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::is_file:read_directory#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::metadata:open_regular#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::metadata:read_directory#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::metadata:read_directory#2",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:Path::metadata:read_directory#3",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_export_tree.rs:WalkDir::new:read_directory#1",
+        "status": "active",
+        "purpose": "Check tree entries, reject links and preserve regular files and executable bits."
+      },
+      {
+        "id": "src-tauri/src/skill_fetch.rs:OpenOptions::new:trusted_backup#1",
+        "status": "active",
+        "purpose": "Verify the identity, size and contents of a registered matching repository backup."
+      },
+      {
+        "id": "src-tauri/src/skill_fetch.rs:OpenOptions::open:trusted_backup#1",
+        "status": "active",
+        "purpose": "Verify the identity, size and contents of a registered matching repository backup."
+      },
+      {
+        "id": "src-tauri/src/skill_fetch.rs:Path::is_file:trusted_backup#1",
+        "status": "active",
+        "purpose": "Verify the identity, size and contents of a registered matching repository backup."
+      },
+      {
+        "id": "src-tauri/src/skill_fetch.rs:Path::metadata:trusted_backup#1",
+        "status": "active",
+        "purpose": "Verify the identity, size and contents of a registered matching repository backup."
+      },
+      {
+        "id": "src-tauri/src/skill_fetch.rs:Path::metadata:trusted_backup#2",
+        "status": "active",
+        "purpose": "Verify the identity, size and contents of a registered matching repository backup."
+      },
+      {
+        "id": "src-tauri/src/skill_fetch.rs:Path::try_exists:trusted_backup#1",
+        "status": "active",
+        "purpose": "Verify the identity, size and contents of a registered matching repository backup."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:fs::metadata:move_library_tree#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:fs::metadata:move_library_tree#2",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:fs::remove_dir_all:move_library_tree#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:OpenOptions::new:snapshot_before_upgrade#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:OpenOptions::open:snapshot_before_upgrade#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:Path::canonicalize:check_roots#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_index.rs:rusqlite::Connection::open_with_flags:snapshot_before_upgrade#1",
+        "status": "active",
+        "purpose": "Protect the migration snapshot and validate source, library and recovery directory identities."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:File::from_raw_fd:read_regular#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:fs::read_link:entry#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:fs::symlink_metadata:check#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:fs::symlink_metadata:entry#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:fs::symlink_metadata:optional_metadata#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:libc::openat:read_regular#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:libc::renameat2:move_to#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:libc::renameatx_np:move_to#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:libc::symlinkat:create_link#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::is_dir:entry#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::is_dir:scan#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::is_file:read_regular#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::is_file:scan#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::is_file:scan#2",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:check#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:clear_tree#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:copy_tree#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:from_file#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:read_regular#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:scan#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:scan#2",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:Path::metadata:subdir#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links_fs.rs:WalkDir::new:scan#1",
+        "status": "active",
+        "purpose": "Operate on observed link and conversion objects relative to pinned directories without following links."
+      },
+      {
+        "id": "src-tauri/src/skill_links.rs:dirs::home_dir:home_dir#1",
+        "status": "active",
+        "purpose": "Resolve the two approved tool roots and check links before changing their library."
+      },
+      {
+        "id": "src-tauri/src/skill_links.rs:Path::canonicalize:ensure_unlinked_at#1",
+        "status": "active",
+        "purpose": "Resolve the two approved tool roots and check links before changing their library."
+      },
+      {
+        "id": "src-tauri/src/skill_links.rs:Path::canonicalize:ensure_unlinked_at#2",
+        "status": "active",
+        "purpose": "Resolve the two approved tool roots and check links before changing their library."
+      },
+      {
+        "id": "src-tauri/src/skill_sources.rs:fs::create_dir:store_tree#1",
+        "status": "active",
+        "purpose": "Verify skill ownership and stage the selected tree inside the designated library."
+      },
+      {
+        "id": "src-tauri/src/skill_sources.rs:fs::symlink_metadata:library_path#1",
+        "status": "active",
+        "purpose": "Verify skill ownership and stage the selected tree inside the designated library."
+      },
+      {
+        "id": "src-tauri/src/skill_sources.rs:Path::canonicalize:local_tree#1",
+        "status": "active",
+        "purpose": "Verify skill ownership and stage the selected tree inside the designated library."
+      },
+      {
+        "id": "src-tauri/src/skill_sources.rs:Path::is_file:library_path#1",
+        "status": "active",
+        "purpose": "Verify skill ownership and stage the selected tree inside the designated library."
+      },
       {
         "id": "src-tauri/src/backup_fs.rs:File::from_raw_fd:open_directory_at#1",
         "status": "active",
@@ -1190,7 +1610,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:File::create:extract_skill_to_registered_temp#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing File::create filesystem operation in extract_skill_to_registered_temp; additions require path-intent and rollback review."
       },
       {
@@ -1200,7 +1621,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::copy:backup_sync_target#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::copy filesystem operation in backup_sync_target; additions require path-intent and rollback review."
       },
       {
@@ -1210,12 +1632,14 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::copy:copy_dir_contents_missing#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::copy filesystem operation in copy_dir_contents_missing; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:backup_sync_target#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in backup_sync_target; additions require path-intent and rollback review."
       },
       {
@@ -1235,17 +1659,20 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:copy_dir_contents_missing#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in copy_dir_contents_missing; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:copy_dir_contents_missing#2",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in copy_dir_contents_missing; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:copy_dir_contents_missing#3",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in copy_dir_contents_missing; additions require path-intent and rollback review."
       },
       {
@@ -1256,12 +1683,14 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:extract_skill_to_registered_temp#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in extract_skill_to_registered_temp; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:extract_skill_to_registered_temp#2",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in extract_skill_to_registered_temp; additions require path-intent and rollback review."
       },
       {
@@ -1281,7 +1710,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir_all:restore_skill#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir_all filesystem operation in restore_skill; additions require path-intent and rollback review."
       },
       {
@@ -1291,7 +1721,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::create_dir:extract_skill_to_registered_temp#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::create_dir filesystem operation in extract_skill_to_registered_temp; additions require path-intent and rollback review."
       },
       {
@@ -1331,7 +1762,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::remove_dir_all:move_skill_to_deleted#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::remove_dir_all filesystem operation in move_skill_to_deleted; additions require path-intent and rollback review."
       },
       {
@@ -1341,62 +1773,74 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::remove_dir_all:remove_path#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::remove_dir_all filesystem operation in remove_path; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::remove_dir_all:restore_skill#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::remove_dir_all filesystem operation in restore_skill; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::remove_file:remove_path#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::remove_file filesystem operation in remove_path; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:begin_registered_temp_replacement#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in begin_registered_temp_replacement; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:begin_registered_temp_replacement#2",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in begin_registered_temp_replacement; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:begin_registered_temp_replacement#3",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in begin_registered_temp_replacement; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:begin_registered_temp_replacement#4",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in begin_registered_temp_replacement; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:begin_registered_temp_replacement#5",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in begin_registered_temp_replacement; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:move_skill_to_deleted#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in move_skill_to_deleted; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:restore_skill#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in restore_skill; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:rollback#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in rollback; additions require path-intent and rollback review."
       },
       {
         "id": "src-tauri/src/lib.rs:fs::rename:rollback#2",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::rename filesystem operation in rollback; additions require path-intent and rollback review."
       },
       {
@@ -1411,7 +1855,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::symlink_metadata:remove_path#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::symlink_metadata filesystem operation in remove_path; additions require path-intent and rollback review."
       },
       {
@@ -1431,7 +1876,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:fs::write:backup_sync_target#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing fs::write filesystem operation in backup_sync_target; additions require path-intent and rollback review."
       },
       {
@@ -1738,7 +2184,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:backup_sync_target#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in backup_sync_target; additions require path-intent and trust-boundary review."
       },
       {
@@ -1753,7 +2200,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:copy_dir_contents_missing#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in copy_dir_contents_missing; additions require path-intent and trust-boundary review."
       },
       {
@@ -1763,27 +2211,32 @@
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:migrate_independent_skill_library#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in migrate_independent_skill_library; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:move_skill_to_deleted#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in move_skill_to_deleted; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:prune_sync_backups#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in prune_sync_backups; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:remove_path#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in remove_path; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::exists:restore_skill#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in restore_skill; additions require path-intent and trust-boundary review."
       },
       {
@@ -1813,7 +2266,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:backup_sync_target#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in backup_sync_target; additions require path-intent and trust-boundary review."
       },
       {
@@ -1833,32 +2287,38 @@
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:copy_dir_contents_missing#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in copy_dir_contents_missing; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:extract_skill_to_registered_temp#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in extract_skill_to_registered_temp; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:migrate_independent_skill_library#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in migrate_independent_skill_library; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:prune_sync_backups#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in prune_sync_backups; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:reconcile_skill_sync#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in reconcile_skill_sync; additions require path-intent and trust-boundary review."
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:remove_path#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in remove_path; additions require path-intent and trust-boundary review."
       },
       {
@@ -1873,7 +2333,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:Path::is_dir:restore_skill#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Existing path metadata query in restore_skill; additions require path-intent and trust-boundary review."
       },
       {
@@ -2083,7 +2544,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:dirs::home_dir:backup_sync_target#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Resolve the user home only while deriving a configured Skill backup target."
       },
       {
@@ -2108,7 +2570,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:dirs::home_dir:prune_sync_backups#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Derive the governed Skill sync backup root before retention pruning."
       },
       {
@@ -2123,7 +2586,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:dirs::home_dir:settings_from_db#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Derive defaults for persisted directory settings from the current user home."
       },
       {
@@ -2163,7 +2627,8 @@
       },
       {
         "id": "src-tauri/src/lib.rs:WalkDir::new:copy_dir_contents_missing#1",
-        "status": "active",
+        "status": "retiring",
+        "retirementReason": "ADR 0020 replaces this path operation with checked skill trees and exclusive directory moves.",
         "purpose": "Walk only the validated source tree while restoring missing synchronized content."
       },
       {

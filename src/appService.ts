@@ -1,3 +1,5 @@
+import type { SkillDistribution } from "./skillDistribution";
+import { DemoSkillDistribution } from "./demoSkillDistribution";
 import { api } from "./api";
 import type {
   AppMetadata,
@@ -89,6 +91,7 @@ export type PromptTransport = Pick<
 
 export interface AppService {
   readonly runtime: "tauri" | "demo";
+  readonly skillDistribution?: SkillDistribution;
   readonly workspaceSession?: WorkspaceSession;
   readonly deepSeek?: DeepSeekService;
   readonly promptTransport: PromptTransport;
@@ -138,6 +141,7 @@ type TauriTransport = Pick<
 
 export class TauriAppService implements AppService {
   readonly runtime = "tauri" as const;
+  readonly skillDistribution: SkillDistribution = api;
   readonly workspaceSession?: WorkspaceSession;
   readonly deepSeek?: DeepSeekService;
   readonly promptTransport: PromptTransport = api;
@@ -305,6 +309,7 @@ type DemoAppServiceOptions = {
 
 export class DemoAppService implements AppService {
   readonly runtime = "demo" as const;
+  readonly skillDistribution = new DemoSkillDistribution(initialSkills);
   readonly promptTransport: PromptTransport;
   readonly credentialTransport: CredentialTransport = new DemoCredentialTransport();
   private readonly mode: DemoMode;
@@ -563,8 +568,6 @@ function demoTask(now: Date, task: Omit<UiTask, "id">): UiTask {
 }
 
 export const fallbackSyncTargets: SyncTarget[] = [
-  { id: "claude", label: "Claude Code", path: "~/.claude/skills", exists: false },
-  { id: "codex", label: "Codex", path: "~/.codex/skills", exists: false },
   { id: "antigravity", label: "Antigravity App / IDE", path: "~/.gemini/config/skills", exists: false },
   { id: "opencode", label: "OpenCode", path: "~/.config/opencode/skills", exists: false },
   { id: "openclaw", label: "OpenClaw", path: "~/.openclaw/skills", exists: false },

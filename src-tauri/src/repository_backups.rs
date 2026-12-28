@@ -137,6 +137,19 @@ pub(super) async fn backup_repositories_inner(
             }
             Err(error) => return Ok(api_err(error)),
         }
+        let epoch = match crate::skill_fetch::binding_epoch(
+            &state.db.lock().expect("db mutex poisoned"),
+            repo,
+        ) {
+            Ok(epoch) => epoch,
+            Err(error) => {
+                manifest_failures.push(serde_json::json!({
+                    "repo_id": repo.id, "repo": repo.name, "error": error.message
+                }));
+                log.push(format_error_for_log(&repo.name, &error));
+                continue;
+            }
+        };
         let auth = state.github_auth_for_repo(repo);
         if let Err(error) = auth.usable() {
             manifest_failures.push(serde_json::json!({
@@ -195,6 +208,7 @@ pub(super) async fn backup_repositories_inner(
                                 "resolved_sha": remote.sha,
                                 "zip_path": path_string(&final_path),
                                 "size_bytes": bytes.len(),
+                                "account_epoch":epoch,
                                 "sha256": sha256
                             }));
                             successful_repo_updates.push(backups::SuccessfulBackupUpdate {

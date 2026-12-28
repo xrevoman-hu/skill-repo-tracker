@@ -85,3 +85,37 @@ describe("governed Tauri API boundary", () => {
     expect(JSON.stringify(invoke.mock.calls)).not.toMatch(/concurrency|retryCount|cleanupKeep/);
   });
 });
+
+describe("skill distribution API", () => {
+  it("passes only typed choices and identifiers across the desktop boundary", async () => {
+    invoke.mockReset();
+    invoke.mockResolvedValue({ ok: true, data: [] });
+    Object.assign(window, { __TAURI_INTERNALS__: {} });
+    const { api } = await import("./api");
+    const exportRequest = { folderId: "one", expectedRevision: 2, opId: "op" };
+    const set = { opId: "set", target: "claude" as const, skillId: "a", observed: "obs", linked: true };
+    const save = { ...exportRequest, action: "replaceMembers" as const, skillIds: ["a", "b"] };
+    const migrate = {
+      opId: "apply", previewId: "preview",
+      choices: [{ skillId: "a", target: "codex" as const, linked: false, confirmed: true }],
+    };
+    await api.listSkillFolders();
+    await api.saveSkillFolder(save);
+    await api.exportSkillFolder(exportRequest);
+    await api.skillOperationStatus("op", true);
+    await api.listSkillLinks(["a", "b"]);
+    await api.setSkillLink(set);
+    await api.previewSkillConversion();
+    await api.applySkillConversion(migrate);
+    expect(invoke.mock.calls).toEqual([
+      ["list_skill_folders", {}],
+      ["save_skill_folder", { request: save }],
+      ["export_skill_folder", { request: exportRequest }],
+      ["skill_operation_status", { request: { opId: "op", cancel: true } }],
+      ["list_skill_links", { request: { skillIds: ["a", "b"] } }],
+      ["set_skill_link", { request: set }],
+      ["preview_skill_conversion", {}],
+      ["apply_skill_conversion", { request: migrate }],
+    ]);
+  });
+});

@@ -142,6 +142,80 @@
   ],
   "modules": [
     {
+      "id": "rust-skill-distribution",
+      "runtime": "rust",
+      "layer": "rust-domain",
+      "ownerRule": "docs/rules/sync-filesystem.md",
+      "decisions": [
+        "docs/adr/0020-skill-distribution.md"
+      ],
+      "paths": [
+        "src-tauri/src/skill_index.rs",
+        "src-tauri/src/skill_fetch.rs",
+        "src-tauri/src/skill_sources.rs",
+        "src-tauri/src/skill_links.rs",
+        "src-tauri/src/skill_links_journal.rs",
+        "src-tauri/src/skill_conversion.rs",
+        "src-tauri/src/skill_projects.rs",
+        "src-tauri/src/skill_export.rs"
+      ]
+    },
+    {
+      "id": "rust-skill-trees",
+      "runtime": "rust",
+      "layer": "rust-adapter",
+      "ownerRule": "docs/rules/sync-filesystem.md",
+      "decisions": [
+        "docs/adr/0020-skill-distribution.md"
+      ],
+      "paths": [
+        "src-tauri/src/skill_schema.rs",
+        "src-tauri/src/skill_links_fs.rs",
+        "src-tauri/src/skill_export_tree.rs",
+        "src-tauri/src/skill_export_output.rs"
+      ]
+    },
+    {
+      "id": "skill-distribution-view",
+      "runtime": "frontend",
+      "layer": "frontend-feature-view",
+      "ownerRule": "docs/rules/sync-filesystem.md",
+      "decisions": [
+        "docs/adr/0020-skill-distribution.md"
+      ],
+      "paths": [
+        "src/SkillLinks.tsx",
+        "src/SkillProjects.tsx",
+        "src/skillDistribution.css"
+      ]
+    },
+    {
+      "id": "skill-distribution-contract",
+      "runtime": "frontend",
+      "layer": "frontend-contract",
+      "ownerRule": "docs/rules/sync-filesystem.md",
+      "decisions": [
+        "docs/adr/0020-skill-distribution.md"
+      ],
+      "paths": [
+        "src/skillDistribution.ts",
+        "src/apiErrors.ts",
+        "src/appCopy.ts"
+      ]
+    },
+    {
+      "id": "skill-distribution-demo",
+      "runtime": "frontend",
+      "layer": "frontend-fixture",
+      "ownerRule": "docs/rules/sync-filesystem.md",
+      "decisions": [
+        "docs/adr/0020-skill-distribution.md"
+      ],
+      "paths": [
+        "src/demoSkillDistribution.ts"
+      ]
+    },
+    {
       "id": "rust-workspace-transport",
       "runtime": "rust",
       "layer": "rust-adapter",
