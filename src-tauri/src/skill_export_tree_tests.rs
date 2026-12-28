@@ -129,3 +129,88 @@ fn filesystem_reader_does_not_follow_links_or_ignore_nested_skills() {
     assert!(validate_name("..").is_err());
     assert!(validate_name("示例-1").is_ok());
 }
+
+#[test]
+fn local_and_remote_trees_reject_private_files_but_keep_the_example_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("SKILL.md"), "ok").unwrap();
+    fs::write(root.join(".env.example"), "example").unwrap();
+    let local = read_directory(root).unwrap();
+    let remote = archive(&[
+        ("r/SKILL.md", b"ok", 0o644),
+        ("r/.env.example", b"example", 0o644),
+    ]);
+    assert_eq!(local.digest(), read_archive(&remote, ".").unwrap().digest());
+    for name in [".Env.local", ".srt-journal", "bad\nname", "key.pfx"] {
+        let path = root.join(name);
+        fs::write(&path, "private").unwrap();
+        assert!(validate_name(name).is_err());
+        assert!(read_directory(root).is_err());
+        let zip = archive(&[
+            ("r/SKILL.md", b"ok", 0o644),
+            (&format!("r/{name}"), b"x", 0o644),
+        ]);
+        assert!(read_archive(&zip, ".").is_err());
+        fs::remove_file(path).unwrap();
+    }
+    assert!(validate_name(&"技".repeat(86)).is_err());
+}
+
+#[test]
+fn source_zip_must_have_one_consistent_bounded_central_directory() {
+    let bytes = archive(&[("r/SKILL.md", b"ok", 0o644)]);
+    let end = bytes.len() - 22;
+    let directory = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().unwrap()) as usize;
+    assert_eq!(archive_count(&bytes).unwrap(), 1);
+    // Multi-disk, contradictory counts, shifted directory and invalid row lengths.
+    for (offset, value) in [
+        (end + 4, 1u16),
+        (end + 6, 1),
+        (end + 8, 2),
+        (end + 10, 0),
+        (end + 10, u16::MAX),
+        (end + 16, 0),
+        (directory, 0),
+        (directory + 28, u16::MAX),
+        (directory + 32, 1),
+    ] {
+        let mut damaged = bytes.clone();
+        damaged[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        assert!(archive_count(&damaged).is_err(), "offset {offset}");
+    }
+    let mut missing_row = bytes;
+    missing_row[end + 8..end + 12].copy_from_slice(&[2, 0, 2, 0]);
+    assert!(archive_count(&missing_row).is_err());
+}
+
+#[test]
+fn files_cannot_shadow_a_chosen_subtree_or_its_implicit_directories() {
+    let bytes = archive(&[
+        ("repo/other", b"unrelated", 0o644),
+        ("repo/a", b"shadow", 0o644),
+        ("repo/a/b/SKILL.md", b"ok", 0o644),
+    ]);
+    assert_eq!(
+        read_archive(&bytes, "a/b").unwrap_err().code,
+        "skill_export_unsafe"
+    );
+    let mut builder = Builder::default();
+    builder.file("a/b", &b"x"[..], 1, None).unwrap();
+    builder.directory("a").unwrap();
+    assert!(builder.directory("a").is_err());
+    assert!(builder.file("a/b/c", &b"x"[..], 1, None).is_err());
+    assert!(builder.directory("../escape").is_err());
+}
+
+#[test]
+fn reopened_source_entries_must_still_be_single_regular_children() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = backup_fs::open_directory_path(root.path()).unwrap();
+    fs::create_dir(root.path().join("folder")).unwrap();
+    fs::write(root.path().join("folder/actual"), "unselected").unwrap();
+    symlink("folder/actual", root.path().join("redirect")).unwrap();
+    for leaf in [".", "..", "folder/actual", "folder", "redirect", "removed"] {
+        assert!(open_regular(&dir, leaf).is_err(), "{leaf}");
+    }
+}

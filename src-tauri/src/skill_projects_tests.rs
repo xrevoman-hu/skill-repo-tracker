@@ -1,4 +1,5 @@
 use super::*;
+use crate::{skill_export_tree, skill_index, skill_links, skill_sources};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -211,4 +212,166 @@ fn rejects_unsafe_names_replays_unseen_members_and_concurrent_edits_atomically()
     )
     .is_err());
     assert_eq!(snapshot(&db, id, 1).unwrap(), folders[0]);
+}
+
+#[test]
+fn failed_move_restores_only_unchanged_files_into_an_unoccupied_location() {
+    let (sandbox, db, _) = fixture();
+    let home = sandbox.path().canonicalize().unwrap();
+    let source = home.join("fixture/alpha");
+    let moved = home.join("removed/alpha");
+    let digest = skill_export_tree::read_directory(&source).unwrap().digest();
+    skill_index::move_library_tree(&source, &moved).unwrap();
+    let rollback = || skill_index::finish_move(&db, &source, &moved, &digest, |_| Ok(0));
+    assert_eq!(rollback().unwrap_err().code, "skill_link_changed");
+    assert_eq!(fs::read(source.join("SKILL.md")).unwrap(), b"# alpha");
+    assert!(!moved.exists());
+
+    skill_index::move_library_tree(&source, &moved).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("SKILL.md"), "other").unwrap();
+    assert_eq!(
+        rollback().unwrap_err().code,
+        "skill_replace_recovery_required"
+    );
+    assert_eq!(fs::read(source.join("SKILL.md")).unwrap(), b"other");
+    assert_eq!(fs::read(moved.join("SKILL.md")).unwrap(), b"# alpha");
+
+    let result = skill_index::finish_move(&db, &source, &moved, &digest, |tx| {
+        fs::write(moved.join("SKILL.md"), "edited")?;
+        tx.execute("DELETE FROM skills", []).map_err(Into::into)
+    });
+    assert_eq!(result.unwrap_err().code, "skill_replace_recovery_required");
+    assert_eq!(fs::read(moved.join("SKILL.md")).unwrap(), b"edited");
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM skills", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn library_and_repository_guards_include_restore_records_and_legacy_scan_aliases() {
+    let (sandbox, db, id) = fixture();
+    let home = sandbox.path().canonicalize().unwrap();
+    let library = home.join("library");
+    let backup = home.join("backup");
+    let repo = crate::load_skill_record(&db, &id).unwrap().unwrap().repo_id;
+    crate::seed_settings(&db, &home, &backup, &library).unwrap();
+    skill_links::with_test_home(&home, || {
+        for path in [home.join("../library"), "relative".into()] {
+            let err = skill_index::check_roots(&db, &path, &backup).unwrap_err();
+            assert_eq!(err.code, "skill_root_invalid");
+        }
+        for path in [home.clone(), backup.join("nested"), home.join(".codex")] {
+            let err = skill_index::check_roots(&db, &path, &backup).unwrap_err();
+            assert_eq!(err.code, "skill_root_conflict");
+        }
+        let protect = || skill_index::protect_repository(&db, &repo);
+        protect().unwrap();
+        db.execute("UPDATE skills SET deleted_path='pending'", [])
+            .unwrap();
+        assert_eq!(protect().unwrap_err().code, "repository_in_use");
+        let err = skill_index::check_roots(&db, &home.join("new"), &backup).unwrap_err();
+        assert_eq!(err.code, "library_in_use");
+
+        let entry = library.join("alpha");
+        db.execute(
+            "UPDATE skills SET installed=1,deleted_path=NULL,source_type='installed_local',install_path=?1",
+            [crate::path_string(&entry)],
+        )
+        .unwrap();
+        assert_eq!(protect().unwrap_err().code, "repository_in_use");
+        let check_alias = || skill_index::check_scan_aliases(&db, &entry, "different-source");
+        check_alias().unwrap();
+        db.execute(
+            "INSERT INTO skill_sync_records(skill_id,target_id,target_path,skill_path,content_hash,synced_at)
+             VALUES (?1,'gemini','target','target/alpha','hash','now')",
+            [&id],
+        )
+        .unwrap();
+        assert_eq!(
+            check_alias().unwrap_err().code,
+            "skill_destination_conflict"
+        );
+        db.execute("UPDATE skills SET installed=0", []).unwrap();
+        assert_eq!(protect().unwrap_err().code, "repository_in_use");
+    });
+}
+
+#[test]
+fn conflict_review_rejects_rebound_repositories_and_redirected_local_files() {
+    let (sandbox, db, id) = fixture();
+    let home = sandbox.path().canonicalize().unwrap();
+    let root = home.join("fixture");
+    let skill = crate::load_skill_record(&db, &id).unwrap().unwrap();
+    let original = || {
+        crate::load_repository(&db, &skill.repo_id)
+            .unwrap()
+            .unwrap()
+    };
+    let matches =
+        |repo: &crate::RepoRecord| skill_sources::matches_conflict_source(&db, &skill, repo);
+    let repo = original();
+    assert!(matches(&repo).is_ok());
+    for changed in [
+        crate::RepoRecord {
+            id: "other".into(),
+            ..original()
+        },
+        crate::RepoRecord {
+            source_type: "github".into(),
+            ..original()
+        },
+        crate::RepoRecord {
+            github_account_id: Some("other".into()),
+            ..original()
+        },
+        crate::RepoRecord {
+            ref_name: "branch".into(),
+            ..original()
+        },
+    ] {
+        assert!(!matches(&changed).unwrap());
+    }
+    for path in [home.join("outside"), root.join("sibling")] {
+        db.execute(
+            "UPDATE skills SET local_path=?1",
+            [crate::path_string(&path)],
+        )
+        .unwrap();
+        assert_eq!(matches(&repo).unwrap_err().code, "skill_source_changed");
+    }
+    db.execute("UPDATE repositories SET source_identity=NULL", [])
+        .unwrap();
+    assert_eq!(matches(&repo).unwrap_err().code, "local_source_unverified");
+}
+
+#[test]
+fn stale_install_records_cannot_authorize_a_different_library_directory() {
+    let (sandbox, db, id) = fixture();
+    let home = sandbox.path().canonicalize().unwrap();
+    let library = home.join("library");
+    let entry = library.join("alpha");
+    crate::seed_settings(&db, &home, &home.join("backup"), &library).unwrap();
+    let mut skill = crate::load_skill_record(&db, &id).unwrap().unwrap();
+    skill.install_path = Some(crate::path_string(&entry));
+    let rejected = |row: &crate::SkillRecord| {
+        let err = skill_sources::library_path(&db, row).unwrap_err();
+        assert_eq!(err.code, "skill_source_changed");
+    };
+    rejected(&skill);
+    skill.installed = true;
+    rejected(&skill);
+    fs::create_dir_all(entry.join("SKILL.md")).unwrap();
+    rejected(&skill);
+    fs::rename(&entry, library.join("old")).unwrap();
+    fs::create_dir(&entry).unwrap();
+    fs::write(entry.join("SKILL.md"), "replacement").unwrap();
+    let old = skill_index::directory_identity(&library.join("old")).unwrap();
+    db.execute("UPDATE skills SET library_identity=?1", [old])
+        .unwrap();
+    rejected(&skill);
+    skill.install_path = Some(crate::path_string(&library.join("old")));
+    rejected(&skill);
+    assert_eq!(fs::read(entry.join("SKILL.md")).unwrap(), b"replacement");
 }

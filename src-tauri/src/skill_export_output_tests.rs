@@ -76,6 +76,8 @@ fn explicit_destination_is_protected_from_replacement_alias_and_name_collisions(
     assert!(Destination::capture(PathBuf::from("relative.zip")).is_err());
     assert!(Destination::capture(dir.path().join("a.pdf")).is_err());
     assert!(Destination::capture(dir.path().join(".hidden.zip")).is_err());
+    assert!(Destination::capture(dir.path().join("other\n.zip")).is_err());
+    assert!(Destination::capture(dir.path().join("a:b.zip")).is_err());
     symlink(dir.path().join("source"), dir.path().join("alias")).unwrap();
     let alias = Destination::capture(dir.path().join("alias/file.zip")).unwrap();
     assert!(alias.protect(&[dir.path().join("source")]).is_err());
@@ -97,6 +99,7 @@ fn interrupted_output_or_cancellation_recovers_only_the_registered_private_entry
     let target = Destination::capture(dir.path().join("out.zip")).unwrap();
     let package = Package::build([("a", &tree)].into_iter()).unwrap();
     assert!(target.create(&db, "../outside").is_err());
+    assert!(target.create(&db, &"x".repeat(32)).is_err());
     let temp = dir.path().join(temporary_name(OP).unwrap());
     {
         let mut stage = target.create(&db, OP).unwrap();
@@ -143,4 +146,73 @@ fn external_replacements_are_never_deleted_and_parent_drift_blocks_publish() {
         fs::read(dir.path().join("old").join(temporary_name(OP).unwrap())).unwrap(),
         b"other"
     );
+    fs::remove_dir(&parent).unwrap();
+    symlink(dir.path().join("old"), &parent).unwrap();
+    assert!(target.check_available().is_err());
+}
+
+#[test]
+fn readback_checks_every_path_type_mode_and_byte_even_for_equal_length_content() {
+    let (dir, db, tree) = fixture();
+    let target = Destination::capture(dir.path().join("check.zip")).unwrap();
+    let package = Package::build([("a", &tree)].into_iter()).unwrap();
+    let mut stage = target.create(&db, OP).unwrap();
+    stage.write(&package, || Ok(())).unwrap();
+    assert!(stage.write(&package, || Ok(())).is_err());
+    for changed in 0..6 {
+        let mut expected = Package::build([("a", &tree)].into_iter()).unwrap();
+        let last = expected.entries.last_mut().unwrap();
+        assert_eq!(last.0, "skills/a/run");
+        match changed {
+            0 => last.0 = "skills/a/other".into(),
+            1 => last.1 = None,
+            2 => last.1 = Some(b"short"),
+            3 => last.2 = 0o644,
+            4 => last.1 = Some(b"EXAMPLE"),
+            _ => {
+                expected.entries.pop();
+            }
+        }
+        let err = verify(&mut stage.reopen().unwrap(), &expected, || Ok(())).unwrap_err();
+        assert_eq!(err.code, "skill_export_mismatch");
+    }
+    fs::write(dir.path().join(&stage.temp), "changed").unwrap();
+    assert_eq!(stage.publish().unwrap_err().code, "skill_export_mismatch");
+    assert!(!target.path().exists());
+}
+
+#[test]
+fn recovery_never_promotes_or_cleans_files_with_unverifiable_content() {
+    for (record_digest, published) in [(false, false), (true, false), (true, true)] {
+        let (dir, db, tree) = fixture();
+        let target = Destination::capture(dir.path().join("out.zip")).unwrap();
+        let package = Package::build([("a", &tree)].into_iter()).unwrap();
+        let mut stage = target.create(&db, OP).unwrap();
+        let temp = dir.path().join(&stage.temp);
+        stage.write(&package, || Ok(())).unwrap();
+        if record_digest {
+            stage.record(&db, OP).unwrap();
+        }
+        let path = if published {
+            assert!(stage.publish().unwrap());
+            target.path()
+        } else {
+            // Simulate a crash without running the normal stage cleanup.
+            stage.published = true;
+            drop(stage);
+            temp
+        };
+        fs::write(&path, "unverified").unwrap();
+        crate::skill_export::recover_interrupted(&db).unwrap();
+        let err = target.reconcile(&db).unwrap_err();
+        assert_eq!(
+            err.code,
+            if published {
+                "skill_export_target_exists"
+            } else {
+                "skill_export_recovery_required"
+            }
+        );
+        assert_eq!(fs::read(path).unwrap(), b"unverified");
+    }
 }

@@ -497,3 +497,180 @@ fn other_tool_parent_alias_cannot_leak_a_single_tool_write() {
     assert!(!f.location("codex").exists());
     assert!(!f.location("claude").exists());
 }
+
+#[test]
+fn operation_ids_bind_the_exact_request_even_after_rollback_or_success() {
+    let f = Fixture::new();
+    let mut request = f.request("codex", true);
+    for invalid in [" ".into(), "x".repeat(257)] {
+        request.op_id = invalid;
+        assert!(change(&f.db, &f.home, &request).is_err());
+    }
+    request.op_id = unique_operation_id("toggle");
+    f.db.execute_batch(
+        "CREATE TRIGGER change_source AFTER UPDATE ON skill_link_operations
+         WHEN NEW.state='published' BEGIN UPDATE skills SET source_rev=source_rev+1; END;",
+    )
+    .unwrap();
+    assert!(change(&f.db, &f.home, &request).is_err());
+    assert_eq!(f.state("codex"), "off");
+    assert!(!f.location("codex").is_symlink());
+    f.db.execute_batch("DROP TRIGGER change_source").unwrap();
+    assert!(change(&f.db, &f.home, &request).is_err());
+    let mut next = f.request("codex", true);
+    change(&f.db, &f.home, &next).unwrap();
+    next.linked = false;
+    assert!(change(&f.db, &f.home, &next).is_err());
+    assert_eq!(fs::read_link(f.location("codex")).unwrap(), f.source);
+}
+
+#[test]
+fn conversion_selection_rejects_duplicates_unknown_items_and_changed_replays() {
+    let f = Fixture::new();
+    f.legacy("codex");
+    let mut request = f.batch();
+    let choice = request.choices.pop().unwrap();
+    assert!(apply(&f.db, &f.home, &request).is_err());
+    request.choices.push(choice);
+    request.choices.push(f.batch().choices.pop().unwrap());
+    assert!(apply(&f.db, &f.home, &request).is_err());
+    request.choices[1].skill_id = "unknown".into();
+    assert!(apply(&f.db, &f.home, &request).is_err());
+    assert!(!f.home.join("SkillRepoTracker/skill-conversions").exists());
+    request.choices.truncate(1);
+    assert_eq!(apply(&f.db, &f.home, &request).unwrap().completed, 1);
+    request.choices[0].linked = false;
+    assert!(apply(&f.db, &f.home, &request).is_err());
+    assert_eq!(f.state("codex"), "linked");
+}
+
+#[test]
+fn legacy_records_must_still_match_both_endpoints() {
+    let f = Fixture::new();
+    f.legacy("codex");
+    for edit in [
+        "UPDATE skills SET installed=0",
+        "UPDATE skill_sync_records SET target_path='elsewhere'",
+        "UPDATE skill_sync_records SET skill_path='elsewhere'",
+        "UPDATE skill_sync_records SET content_hash=NULL",
+    ] {
+        f.db.execute_batch("SAVEPOINT edit").unwrap();
+        f.db.execute_batch(edit).unwrap();
+        assert!(f.batch().choices.is_empty(), "{edit}");
+        f.db.execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .unwrap();
+    }
+    let path = f.location("codex");
+    fs::rename(&path, f.home.join("original")).unwrap();
+    symlink(&f.source, &path).unwrap();
+    assert!(f.batch().choices.is_empty());
+    assert_eq!(fs::read_link(path).unwrap(), f.source);
+}
+
+#[test]
+fn restore_requires_the_original_source_link_parent_and_backup_identity() {
+    let f = Fixture::new();
+    f.legacy("codex");
+    apply(&f.db, &f.home, &f.batch()).unwrap();
+    assert_eq!(f.batch().choices.len(), 1);
+    for field in [
+        "$.key.instance",
+        "$.parent_id",
+        "$.link.id",
+        "$.restore.parent_id",
+        "$.restore.legacy.parent",
+        "$.restore.legacy.path",
+    ] {
+        f.db.execute_batch("SAVEPOINT edit").unwrap();
+        f.db.execute(
+            "UPDATE managed_skill_links SET record=json_set(record,?1,'replaced')",
+            [field],
+        )
+        .unwrap();
+        assert!(f.batch().choices.is_empty(), "{field}");
+        if !field.starts_with("$.restore") {
+            assert_eq!(f.state("codex"), "conflict");
+        }
+        f.db.execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .unwrap();
+    }
+    fs::write(f.source.join("SKILL.md"), "updated").unwrap();
+    assert!(f.batch().choices.is_empty());
+    assert_eq!(fs::read_link(f.location("codex")).unwrap(), f.source);
+}
+
+#[test]
+fn committed_cleanup_revalidates_journal_and_original_tree_before_resuming() {
+    let f = Fixture::new();
+    f.legacy("codex");
+    f.db.execute_batch(
+        "CREATE TRIGGER interrupt BEFORE UPDATE OF cleanup_evidence ON skill_link_operations
+         WHEN NEW.cleanup_evidence IS NOT NULL BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .unwrap();
+    assert_eq!(apply(&f.db, &f.home, &f.batch()).unwrap().failed, 1);
+    f.db.execute_batch("DROP TRIGGER interrupt").unwrap();
+    let stage: String = f.db.query_row(
+        "SELECT json_extract(record,'$.stage') FROM skill_link_operations WHERE state='committed'",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    let root = f.location("codex");
+    let old = root.parent().unwrap().join(stage).join("old");
+    let original = manifest(&old).unwrap();
+    for (field, value) in [
+        ("$.key.instance", "other"),
+        ("$.id", "other"),
+        ("$.parent", "other"),
+        ("$.stage", "outside"),
+        ("$.stage", ".srt-link-../unsafe"),
+        ("$.stage_id", "other"),
+        ("$.old.id", "other"),
+        ("$.new.id", "other"),
+    ] {
+        f.db.execute_batch("SAVEPOINT edit").unwrap();
+        f.db.execute(
+            "UPDATE skill_link_operations SET record=json_set(record,?1,?2)",
+            [field, value],
+        )
+        .unwrap();
+        assert_eq!(
+            apply(&f.db, &f.home, &f.batch()).unwrap().failed,
+            1,
+            "{field}"
+        );
+        f.db.execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .unwrap();
+        assert_eq!(manifest(&old).unwrap(), original);
+    }
+    fs::write(old.join("SKILL.md"), "user edit").unwrap();
+    assert_eq!(apply(&f.db, &f.home, &f.batch()).unwrap().failed, 1);
+    assert_eq!(
+        fs::read_to_string(old.join("SKILL.md")).unwrap(),
+        "user edit"
+    );
+    fs::write(old.join("SKILL.md"), "fixture").unwrap();
+    f.db.execute_batch("UPDATE skill_link_operations SET cleanup_evidence='[]'")
+        .unwrap();
+    assert_eq!(apply(&f.db, &f.home, &f.batch()).unwrap().failed, 1);
+    assert_eq!(manifest(&old).unwrap(), original);
+    f.db.execute_batch("UPDATE skill_link_operations SET cleanup_evidence=NULL")
+        .unwrap();
+    assert_eq!(apply(&f.db, &f.home, &f.batch()).unwrap().completed, 1);
+    assert!(!old.exists());
+    assert_eq!(fs::read_link(root).unwrap(), f.source);
+}
+
+#[test]
+fn external_relative_links_block_only_the_library_they_reference() {
+    let f = Fixture::new();
+    let path = f.location("claude");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    symlink(Path::new("../../SkillRepoTracker/skills").join(NAME), &path).unwrap();
+    assert!(ensure_unlinked_at(&f.db, &f.home, Some(SKILL)).is_err());
+    assert!(f.batch().choices.is_empty());
+    fs::remove_file(&path).unwrap();
+    symlink(&f.home, &path).unwrap();
+    ensure_unlinked_at(&f.db, &f.home, Some(SKILL)).unwrap();
+    assert_eq!(fs::read_link(path).unwrap(), f.home);
+}
