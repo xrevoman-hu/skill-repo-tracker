@@ -52,6 +52,33 @@
         "linux-distribution-support",
         "tauri-wry-gtk-dependency-change"
       ]
+    },
+    {
+      "id": "RISK-2026-003",
+      "status": "active",
+      "ecosystem": "cargo",
+      "package": {
+        "name": "tao",
+        "version": "0.35.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      "advisory": "RUSTSEC-2026-0717",
+      "warningKind": "unsound",
+      "affectedTargets": [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu"
+      ],
+      "owner": "xrevoman-hu",
+      "createdOn": "2026-12-28",
+      "reviewOn": "2027-02-15",
+      "reason": "All audited targets resolve tao. The advisory concerns XOpenDisplay failure in the Linux and BSD X11 backend. The distributed Apple Silicon build selects platform_impl/macos, excluding that code. The current Tauri runtime requires tao 0.35.x. Moving to the fixed series requires a runtime and Rust minimum version review before any Linux or BSD distribution.",
+      "exitCondition": "Upgrade the Tauri runtime to resolve tao 0.37.2 or later on all audited targets, or remove tao entirely, then reconcile the advisory and target graphs.",
+      "reviewTriggers": [
+        "linux-or-bsd-distribution-support",
+        "rust-msrv-change",
+        "tauri-runtime-or-tao-change"
+      ]
     }
   ]
 }
