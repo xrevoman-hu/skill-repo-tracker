@@ -3,7 +3,7 @@
   "version": "1.5.0",
   "description": "Local-first macOS app for managing, backing up, and publishing AI Skills across local tool directories.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xrevoman-hu/skill-repo-tracker.git"

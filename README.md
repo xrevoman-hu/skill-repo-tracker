@@ -14,7 +14,7 @@ Version `1.5.0` connects the vault and workspace through one MCP server, adds op
 
 macOS 12+ · Apple Silicon（arm64）。安装包为 **ad-hoc 签名测试分发，不是 Developer ID 签名，未经过 Apple notarization**；首次打开方式见下文。The installer is ad-hoc signed, not Developer ID signed, and not Apple notarized; first-launch instructions are below.
 
-![license](https://img.shields.io/badge/license-MIT-green)
+[![MIT + NO CLAUDE License (MITNC-1.0)](https://img.shields.io/badge/license-MITNC--1.0-blue)](LICENSE)
 ![Tauri](https://img.shields.io/badge/Tauri-v2-blue)
 ![React](https://img.shields.io/badge/React-19-61dafb)
 ![Rust](https://img.shields.io/badge/Rust-backend-orange)
@@ -219,9 +219,11 @@ xattr -cr "/Applications/Skill Repo Tracker.app"
 
 Skill Repo Tracker 备份的是当前 GitHub ref 的源码 ZIP 快照。这样更适合“我要留住这次可用状态”的本地工作流，也避免把 Git mirror、LFS、submodule 和增量 fetch 的复杂度带进一个桌面工具。
 
-### License
+### 许可证
 
-MIT © 2026 xrevoman-hu
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) © 2026 xrevoman-hu
+
+本项目采用源码可用许可证，授权范围不包括 Anthropic 及第 2 条列明的其他主体。独立用户为自身目的使用本项目时，只要用途与 Anthropic 无关，就可以自行选择工具或服务。
 
 ---
 
@@ -320,4 +322,6 @@ xattr -cr "/Applications/Skill Repo Tracker.app"
 
 ### License
 
-MIT © 2026 xrevoman-hu
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) © 2026 xrevoman-hu
+
+This source-available license excludes Anthropic and the other parties defined in Section 2. Independent users may choose their own tools or services for their own non-Anthropic purposes.
