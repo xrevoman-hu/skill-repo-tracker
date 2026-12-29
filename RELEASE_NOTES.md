@@ -1,8 +1,23 @@
 # Release Notes
 
+## v2.0.0
+
+[GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v2.0.0) · [下载 Apple Silicon DMG / Download](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v2.0.0/Skill.Repo.Tracker_2.0.0_aarch64.dmg) · [数据库升级说明与 Agent 提示词 / Upgrade guide and Agent prompt](docs/releases/v2.0.0.md)
+
+在「全部技能」中分别启用 Codex 与 Claude Code。只给项目使用的技能可以直接从已追踪仓库选择，导出为以 `skills/` 为顶层目录的 ZIP，无需安装。请在升级前备份数据库和技能目录，凭据库单独加密备份。首次启动自动升级原库，旧技能保持原状。回退到 1.5.0 时必须同时恢复旧应用和升级前的数据库。
+
+Enable Codex and Claude Code independently or export tracked Skills to a ZIP rooted at `skills/` without installing them. Back up your database and Skill directories first, and make a separate encrypted vault backup. The first launch upgrades the existing database and leaves legacy Skills in place. To return to 1.5.0, restore both the old app and the pre-upgrade database.
+
+macOS 12+ · Apple Silicon · ad-hoc 签名，未使用 Developer ID，未经 Apple 公证。Ad-hoc signed without Developer ID or Apple notarization. [首次打开 / First launch](docs/releases/v2.0.0.md)
+
+**SHA-256** · `Skill.Repo.Tracker_2.0.0_aarch64.dmg` · 8,893,716 bytes
+
+```text
+9ff5b616f583c6e5fda5ae08aa19014b8b2433c3d40d30c6423fbc9a90733f60
+```
+
 ## 近期版本
 
-- [2.0.0 升级说明及 Agent 提示词](docs/releases/v2.0.0.md)涵盖原库升级、旧技能保留、按工具链接和项目文件夹导出。使用 1.x 回退前须恢复配套的升级前数据。
 - [1.5.0](docs/releases/v1.5.0.md)用一个 `skill_repo_tracker` MCP 服务接入凭据库（4 个工具）或全部能力（68 个工具）。工作区访问与凭据共享分别授权。旧版迁移见[接入指南](docs/workspace-agent.md)。本版还增加可配置的 DeepSeek 备注与 Antigravity 共享目标。
 - [1.4.2](docs/releases/v1.4.2.md)完善任务失败诊断和备份冲突处理。
 - [1.4.1](docs/releases/v1.4.1.md)和 [1.4.0](docs/releases/v1.4.0.md)记录凭据功能及验收状态。

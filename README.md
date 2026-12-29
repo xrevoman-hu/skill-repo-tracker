@@ -4,11 +4,11 @@
 
 本地管理 Skills、提示词和 GitHub 仓库。Local-first Skills, prompts, and GitHub repository management for macOS.
 
-[2.0.0 升级指南与 Agent 提示词 / Upgrade guide and Agent prompt](docs/releases/v2.0.0.md)
+**[v2.0.0 · Apple Silicon DMG](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v2.0.0/Skill.Repo.Tracker_2.0.0_aarch64.dmg)** · [SHA-256](RELEASE_NOTES.md#v200) · [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v2.0.0) · [升级指南与 Agent 提示词 / Upgrade guide and Agent prompt](docs/releases/v2.0.0.md)
 
-2.0 同机升级沿用原数据库。请先退出旧应用和共用该库的 MCP 服务并做好备份。旧技能保留原状，项目文件夹和链接归属保留在本机。恢复到 1.5.0 需要升级前的数据库。
+**从 1.x 升级**　如使用凭据库，先在应用内单独加密备份。退出应用和共用数据库的 MCP 服务，备份旧应用、数据库和技能目录。同机首次启动 2.0.0 会自动升级原库，无需导入或整理旧技能。回退到 1.5.0 时要同时恢复旧应用和升级前的数据库。
 
-Version 2.0 upgrades the existing database in place. Quit the old app and any MCP processes sharing the database, then back up your data. Existing Skills stay in place. Project folders and link ownership stay on this Mac. Returning to 1.5.0 requires the pre-upgrade database.
+**Upgrading from 1.x**　If you use the vault, make an encrypted backup in the app first. Quit the app and any MCP processes sharing the database. Back up the old app, database and Skill directories. On the same Mac, 2.0.0 upgrades the database on first launch and leaves existing Skills in place. No import is needed. To return to 1.5.0, restore both the old app and its pre-upgrade database.
 
 **[正式版下载与发布状态 / Latest public release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [版本说明 / Release notes](RELEASE_NOTES.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
 
@@ -54,7 +54,15 @@ Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHu
 - 手动复制到不同工具目录后，更新和删除都容易乱。
 - 覆盖前没有备份，出了问题才发现没有可追溯记录。
 
-追踪仓库后，按项目选技能就能导出 ZIP。需要长期共用的技能可以存入独立主库（默认 `~/SkillRepoTracker/skills`），再在技能列表中分别勾选 Codex 和 Claude Code。两端都直接读取主库。
+### v2.0.0 快速上手
+
+| 我想做什么 | 在「技能」页的操作 | 结果 |
+|---|---|---|
+| 只给某个项目打包 | 打开「项目文件夹」→「新建文件夹」→「选择技能」，按名称、备注、来源仓库或路径搜索，勾选后保存。点「导出 ZIP」并选择保存位置 | 得到 `skills/<技能目录>/SKILL.md` 和配套文件。只追踪的技能仍未安装 |
+| 让两个工具共用常用技能 | 在「全部技能」中勾选 Codex 和 Claude Code。尚未安装时，核对来源并确认存入主库 | 两个工具读取同一份文件。取消其中一项后，另一项和主库保留 |
+| 暂时保留旧版副本 | 升级后照常使用。在「整理旧版副本」里可以预览，点「稍后处理」退出 | 文件和链接保持原状。无需先整理就能导出项目 |
+
+例如，把同一项代码审查技能加入「网站」和「桌面应用」两个文件夹，只在「网站」里再选网页测试技能。导出「网站」只会打包这两项。下次要更新交付内容，重新导出即可。
 
 ### v1.5.0 更新
 
@@ -96,10 +104,10 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 - **识别安装入口**：插件页会收拢常见 marketplace、CLI 和单 Skill 安装入口，并关联来源仓库与 Skill；它是入口识别器，不是自动安装执行器。
 - **多账号 GitHub 工作台**：每个 GitHub 账号都通过弹窗手动添加，个人公开仓库、个人私仓、Starred 和已追踪仓库可以在同一个工作台里筛选和操作。
 - **本地备注同步**：GitHub 工作台和仓库页中的同一个 GitHub 仓库共用一条备注，也可以给 Skill 和插件入口记录用途。
-- **迁移包导入导出**：设置页默认继续导出兼容的 v1 JSON；勾选提示词后使用 v2 `.srtmigration`，在另一台机器预检并合并导入。应用托管的 GitHub token 不会写入迁移包；提示词正文逐字、明文导出，正文里由用户粘贴的秘密也会随之导出，因此会显示警示和二次确认。
+- **跨设备迁移**。设置页默认导出 v1 JSON，勾选提示词后使用 v2 `.srtmigration`。两种格式均不含项目清单、链接归属、技能文件、凭据库或应用托管的 GitHub token。导入前请预检备注差异。提示词正文连同粘贴的秘密会以明文导出。
 - **安全安装和更新**：更新 Skill 前会检查本地内容是否被改过，避免静默覆盖你的修改。
 - **技能按需使用**。逐项链接到 Codex 或 Claude Code，也可以直接把追踪到的技能加入项目文件夹。
-- **取消同步可追溯**：取消某个目标后，应用只会处理自己发布过的副本；执行取消同步时会先备份，再从目标工具目录移除。
+- **撤回复制副本**。对使用复制方式的其他工具，应用只处理已核实的受管副本，并在移除前备份。
 - **源码快照备份**：仓库更新可以保存 ZIP、manifest 和任务日志，方便以后审计或回滚。
 - **凭据存储**：应用托管的 GitHub token 存在 macOS Keychain，不写入 SQLite、manifest 或任务日志。用户自行粘贴到提示词和备注中的秘密不属于这一保证。
 
@@ -113,21 +121,18 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 ### 主库、工具链接与项目文件夹
 
 - **全部技能**中，入库、更新和恢复只修改主库。勾选 Codex 或 Claude Code 建立对应工具的符号链接，尚未入库时会先提示。取消勾选只撤下应用核实的该端链接。通过任一链接编辑会改变共用文件。
-- **旧副本**需要先预览。可选中已核实的副本进行集中整理，整批备份完成后逐项操作。内容有差异、归属不明或已经变化的条目请单独核对。
-- **项目文件夹**保存成员引用。选择器可按技能名、备注或来源仓库搜索。导出时确认保存位置，ZIP 内只有 `skills/<技能目录>/…`。各次导出的 ZIP 互相独立。
-- **按需取件**时，应用检查所选来源。追踪扫描只保留索引。若本机缺少所选版本，应用可复用已核验的正式仓库备份，或为本次操作下载仓库压缩包。未入库的技能导出后仍未入库。手动和定时源码备份受单独的设置控制。
+- **整理旧版副本**时逐项核实归属。对已确认处理的旧副本，勾选「转为链接」会改用主库，取消「转为链接」会收回该副本。想保留原样就不要选中该项。应用先核实整批备份，再逐项处理。
+- **项目文件夹**每页显示 10 个，保存的是技能清单。移除成员或删除文件夹不会卸载技能、断开工具链接或改写已有 ZIP。遇到「已失联」时，移除或重新选择该项。同名技能需在这份清单中只保留一个来源。
+- **从 GitHub 导出**时，应用先联网核对版本。追踪只保留索引。需要文件时，优先复用与该提交匹配的可信备份，否则按需下载仓库压缩包。只追踪的技能需要联网。若应用提示可使用上次核实的本机版本，请核对时间再决定。
 - **主库有新版**时，先确认更新，再导出。更新会影响所有链接。即使 ZIP 写入失败，已完成的主库更新也会保留。遇到双方都修改的文件，需要先处理差异。
 - **其他工具**在设置中选择复制目标并手动应用，也可在单个技能详情中覆盖。应用只移除已核实、已备份的受管副本。Codex 和 Claude Code 不参与批量复制。
 
-### 推荐工作流
+### 从 GitHub 开始
 
 1. 在 GitHub 工作台手动添加需要管理的 GitHub 账号。
 2. 从对应账号的仓库目录或 Starred 列表中追踪仓库；私仓请从持有权限的账号目录加入。
 3. 在“技能”页检查识别出的 Skill、来源路径和版本。
-4. 在“插件”页检查识别出的安装入口，必要时复制命令到对应工具里手动执行。
-5. 常用技能存入主库，再按需勾选工具。
-6. 项目专用技能在“项目文件夹”中新建清单并选择成员。
-7. 点击导出，指定保存位置，检查 ZIP 内容后再交付。
+4. 按[快速上手](#v200-快速上手)选择工具或导出项目。分享前检查 ZIP 里的脚本和明文内容。如果显示「保存结果待核实」，先检查所选位置再重试。
 
 ### 数据位置
 
@@ -137,7 +142,7 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 - 按技能链接到 `~/.claude/skills` 或 `~/.codex/skills`
 - 集中整理备份保存在 `~/SkillRepoTracker/skill-conversions`
 - 可选同步目标：`~/.gemini/config/skills`、`~/.config/opencode/skills`、`~/.openclaw/skills`、`~/.hermes/skills`
-- SQLite 数据库：macOS 应用数据目录下的 `skill-repo-tracker.sqlite`
+- SQLite 默认位置为 `~/Library/Application Support/com.skillrepotracker.desktop/skill-repo-tracker.sqlite`。旧技能表首次升级时，同目录会生成 `before-skill-projects-*.sqlite` 快照。已升级到核心版本 3 的开发版不会重复生成。仍需另存独立备份。
 - 提示词正文：保存在同一 SQLite 中，每篇最多 5 MiB（`5,242,880` UTF-8 bytes）
 - GitHub token：macOS Keychain
 - v1.4.0 凭据库：应用数据目录内独立的 SQLCipher 库；凭据备份使用专用加密格式，不进入普通迁移包。主密码不持久保存，Agent 访问码保存在 macOS Keychain。
@@ -197,11 +202,6 @@ Cargo fmt、Clippy `-D warnings`、Rust tests 和 Git diff 检查。`CI / verify
 2. 双击打开 DMG，把 `Skill Repo Tracker.app` 拖入 `/Applications`。
 3. 首次启动如果提示“无法验证开发者”或类似安全提示，请在 Finder 里右键这个 App，选择“打开”，再在弹窗中确认“打开”。
 4. 如果右键打开仍被拦截，请进入“系统设置 -> 隐私与安全性”，在底部找到被拦截的 Skill Repo Tracker，点击“仍要打开”。
-5. 技术用户也可以清除下载隔离属性：
-
-```bash
-xattr -cr "/Applications/Skill Repo Tracker.app"
-```
 
 如果要做到普通用户双击下载后无安全提示，仍然需要 Developer ID 签名并完成 Apple notarization。
 
@@ -231,7 +231,13 @@ Skill Repo Tracker 备份的是当前 GitHub ref 的源码 ZIP 快照。这样�
 
 Skill Repo Tracker is a local-first macOS app for people who install, update, and publish AI Skills across multiple tools.
 
-Store shared Skills at `~/SkillRepoTracker/skills` and link each to Codex or Claude Code. For project-specific Skills, build reusable lists from your tracked repositories and export them directly to ZIP.
+### v2.0.0 quick start
+
+| Goal | Steps in Skills | Result |
+|---|---|---|
+| Package Skills for one project | Open **Project folders → New folder → Select skills**. Search by name, note, repository or path. Save your selection, choose **Export ZIP** and pick a destination. | The archive contains `skills/<name>/SKILL.md` and supporting files. Tracked-only Skills stay uninstalled. |
+| Share a Skill across tools | In **All Skills**, check Codex and Claude Code. Confirm the source and library installation if prompted. | Both tools read the same files. Unchecking one leaves the other link and the library intact. |
+| Keep legacy copies | Leave existing files in place. To preview them, open **Review legacy copies** and choose **Later**. | You can export a project without converting any copies. |
 
 ### v1.5.0 Highlights
 
@@ -276,7 +282,7 @@ GitHub tokens stay in Keychain. In v1.4.0, vault records and attachments use a s
 - Recognize common plugin install entries from READMEs or plugin manifests and connect them back to their repository and Skills. This identifies install entries; it does not run installation.
 - Manage multiple manually added GitHub accounts, including personal public repositories, private repositories, Starred repositories, and tracked repositories.
 - Keep one shared local note for the same GitHub repository across the GitHub workbench and tracked repository view, plus notes for Skills and plugin entries.
-- Keep the compatible v1 JSON migration by default, or opt into a v2 `.srtmigration` package that also carries prompts and tags with preflight conflict handling. App-managed GitHub tokens are excluded; prompt bodies are exported verbatim and in plaintext, including any secrets the user pasted into them, so the app warns and asks for confirmation first.
+- To transfer data to another Mac, use the default v1 JSON or include prompts and tags in a v2 `.srtmigration` package. Both omit project lists, link ownership, Skill files, the vault and app-managed GitHub tokens. Check note conflicts before importing. Prompts are exported in plaintext, including any secrets pasted into them.
 - Install and update Skills without silently overwriting local edits.
 - Enable Codex and Claude Code independently for each Skill. Both links point to the same library files.
 - Optionally publish to Antigravity App / IDE, OpenCode, OpenClaw, and Hermes.
@@ -285,9 +291,11 @@ GitHub tokens stay in Keychain. In v1.4.0, vault records and attachments use a s
 
 ### Sync Semantics
 
-Installing, updating and restoring affect the library. Each tool switch manages one verified link. Edits through a link affect the shared copy. Review and back up legacy copies before conversion. The optional copy settings for other tools take effect when explicitly applied.
+Installing, updating and restoring affect the library (default `~/SkillRepoTracker/skills`). Edits through a Codex or Claude Code link affect the shared files. During legacy review, leave an item unconfirmed to keep it unchanged. For a confirmed item, clearing **Use link** withdraws the old copy after backup. Other tools use separate copy settings that you apply explicitly.
 
-Project folders store references. Export checks selected sources, reuses verified backups where available and fetches missing content for this operation. An exported ZIP contains `skills/<name>/…`. Tracked-only Skills stay outside the library. Approved updates affect linked tools even if writing the ZIP later fails. Review plaintext files before sharing.
+Project folders store references and show 10 folders per page. A Skill can belong to several folders. Deleting a folder leaves installed Skills, links and previous ZIPs intact. Remove or reselect unavailable entries and keep one source per Skill name in a folder.
+
+Export checks GitHub versions online. When files are needed, it reuses a verified backup for the matching commit or downloads the repository archive. Tracked-only GitHub Skills require a connection. Approved library updates affect linked tools even if saving the ZIP later fails. If the save result is uncertain, check the destination before retrying. Review scripts and plaintext files before sharing.
 
 ### Development
 
@@ -314,11 +322,6 @@ Install notes for the downloaded DMG:
 2. Open the DMG and drag `Skill Repo Tracker.app` into `/Applications`.
 3. On first launch, macOS may block the app because it is ad-hoc signed. Control-click the app in Finder, choose Open, then confirm Open.
 4. If it is still blocked, open System Settings -> Privacy & Security and choose Open Anyway for Skill Repo Tracker.
-5. Technical users can clear the quarantine attribute:
-
-```bash
-xattr -cr "/Applications/Skill Repo Tracker.app"
-```
 
 ### License
 
