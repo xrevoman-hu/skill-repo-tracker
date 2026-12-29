@@ -203,7 +203,7 @@ function pathEntryExists(path) {
   }
 }
 
-function readPrivateHandoffFile(path) {
+export function readPrivateHandoffFile(path) {
   if (!Number.isInteger(constants.O_NOFOLLOW)) {
     throw new Error("release handoff requires O_NOFOLLOW support");
   }
@@ -220,7 +220,7 @@ function readPrivateHandoffFile(path) {
   }
 }
 
-function validatePrivateHandoffGeneration({
+export function validatePrivateHandoffGeneration({
   generationDirectory,
   expectedManifest,
   manifestContents,

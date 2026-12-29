@@ -1,3 +1,4 @@
+import { activeYaml, candidateYaml, validateReleaseTemplate } from "./release-template.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -195,6 +196,70 @@ test("release workflow is manual, read-only, approved, and runs on Apple Silicon
       validateReleaseWorkflowPolicy(mutation).some((error) =>
         error.includes("release workflow must match the complete fail-closed template"),
       ),
+    );
+  }
+});
+
+test("release verification depends on an isolated human approval without re-entering the environment", () => {
+  const contents = candidateYaml;
+  assert.deepEqual(validateReleaseTemplate(contents), []);
+  assert.ok(validateReleaseTemplate(activeYaml).length > 0);
+  assert.ok(validateReleaseWorkflowPolicy(contents).length > 0);
+  const workflow = parseYaml(contents, { uniqueKeys: true });
+  const { jobs } = workflow;
+  const approval = jobs["approve-release"];
+  const verify = jobs["verify-release"];
+  assert.deepEqual(Object.keys(jobs).sort(), ["approve-release", "verify-release"]);
+  assert.equal(approval.environment, "release");
+  assert.deepEqual(approval.permissions, {});
+  assert.equal(approval.steps.length, 1);
+  assert.equal(approval.steps[0].uses, undefined);
+  assert.equal(verify.needs, "approve-release");
+  assert.equal(verify.environment, undefined);
+  assert.deepEqual(verify.permissions, { contents: "read", actions: "read", checks: "read" });
+  const guard = verify.steps.findIndex((step) => step.run === "node scripts/release-approval.mjs verify");
+  assert.ok(guard >= 0 && guard < verify.steps.findIndex((step) => step.run?.startsWith("npm ci ")));
+
+  const fixture = JSON.stringify(workflow);
+  for (const [label, mutate] of [
+    ["remove approval", ({ jobs }) => delete jobs["approve-release"]],
+    ["add a parallel job", ({ jobs, job }) => { jobs.unprotected = job; }],
+    ["detach verification", ({ job }) => delete job.needs],
+    ["repeat environment approval on retries", ({ job }) => { job.environment = "release"; }],
+    ["allow verification after rejection", ({ job }) => { job.if = "always()"; }],
+    ["skip protected job", ({ gate }) => { gate.if = "false"; }],
+    ["allow approval failure", ({ gate }) => { gate["continue-on-error"] = true; }],
+    ["allow step failure", ({ gate }) => { gate.steps[0]["continue-on-error"] = true; }],
+    ["grant approval writes", ({ gate }) => { gate.permissions.actions = "write"; }],
+    ["grant verifier writes", ({ job }) => { job.permissions.actions = "write"; }],
+    ["expand verifier permissions", ({ job }) => { job.permissions.deployments = "read"; }],
+    ["drop annotation access", ({ job }) => delete job.permissions.checks],
+    ["checkout code in approval", ({ gate }) => {
+      gate.steps.unshift({ uses: `actions/checkout@${CHECKOUT_NODE24_SHA}` });
+    }],
+    ["expose raw manifest", ({ gate }) => { gate.outputs.token = "${{ inputs.releaseManifest }}"; }],
+    ["remove approval outputs", ({ gate }) => delete gate.outputs],
+    ["reuse approval across runs", ({ gate }) => {
+      gate.steps[0].run = gate.steps[0].run.replace("workflow, env.GITHUB_RUN_ID,", "workflow,");
+    }],
+    ["substitute approval timestamp", ({ job }) => { job.steps[guard].env.APPROVED_AT = "0"; }],
+    ["substitute approval binding", ({ job }) => {
+      job.steps[guard].env.APPROVED_BINDING = "${{ github.sha }}";
+    }],
+    ["remove attempt history check", ({ job }) => { job.steps.splice(guard, 1); }],
+    ["ignore attempt history failure", ({ job }) => { job.steps[guard]["continue-on-error"] = true; }],
+  ]) {
+    const mutated = JSON.parse(fixture);
+    mutate({
+      jobs: mutated.jobs,
+      job: mutated.jobs["verify-release"],
+      gate: mutated.jobs["approve-release"],
+    });
+    assert.ok(
+      validateReleaseTemplate(JSON.stringify(mutated)).includes(
+        "release workflow must match the complete fail-closed template",
+      ),
+      label,
     );
   }
 });

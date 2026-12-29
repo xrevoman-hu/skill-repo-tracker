@@ -62,6 +62,11 @@ export function evaluateGitHubGovernance({ defaultBranch, rulesets, branches, de
       errors.push(`unregistered active workflow can bypass governance: ${workflow.name ?? "missing-name"} (${workflow.path ?? "missing-path"})`);
     }
   }
+  return errors.concat(releaseEnvironmentErrors(releaseEnvironment));
+}
+
+export function releaseEnvironmentErrors(releaseEnvironment) {
+  const errors = [];
   const reviewerRules = releaseEnvironment?.protection_rules?.filter((rule) => rule.type === "required_reviewers");
   const reviewers = reviewerRules?.[0]?.reviewers;
   if (reviewerRules?.length !== 1 || reviewers?.length !== 1 || reviewers[0]?.type !== "User"

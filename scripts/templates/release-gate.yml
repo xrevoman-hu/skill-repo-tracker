@@ -1,0 +1,148 @@
+name: Release gate
+run-name: Release gate v${{ inputs.version }} (${{ inputs.phase }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact stable version (for example 1.2.2)
+        required: true
+        type: string
+      phase:
+        description: Verification phase
+        required: true
+        default: remote
+        type: choice
+        options:
+          - local
+          - remote
+      releaseManifest:
+        description: Operator-carried artifact field token; required for remote and not proof of local-gate provenance
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-gate-${{ inputs.version }}-${{ inputs.phase }}
+  cancel-in-progress: false
+
+jobs:
+  approve-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions: {}
+    outputs:
+      binding: ${{ steps.approval.outputs.binding }}
+      issued: ${{ steps.approval.outputs.issued }}
+    steps:
+      - name: Bind approved inputs to this run
+        id: approval
+        run: |
+          node <<'NODE'
+          const { createHash } = require("node:crypto");
+          const { appendFileSync, readFileSync } = require("node:fs");
+          const env = process.env;
+          const { version, phase, releaseManifest = "" } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs;
+          const repo = "xrevoman-hu/skill-repo-tracker";
+          const workflow = repo + "/.github/workflows/release-gate.yml@refs/heads/main";
+          if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REPOSITORY !== repo ||
+              env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_WORKFLOW_REF !== workflow ||
+              env.GITHUB_RUN_ATTEMPT !== "1" || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) ||
+              !/^[0-9a-f]{40}$/.test(env.GITHUB_SHA) || typeof version !== "string" ||
+              !/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version) || typeof releaseManifest !== "string" ||
+              !(phase === "local" ? releaseManifest === "" : phase === "remote" && /^[A-Za-z0-9_-]+$/.test(releaseManifest))) {
+            throw new Error("Invalid release approval scope");
+          }
+          const issued = String(Date.now());
+          const scope = [workflow, env.GITHUB_RUN_ID, env.GITHUB_SHA, version, phase, releaseManifest, issued];
+          const binding = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+          appendFileSync(env.GITHUB_OUTPUT, "binding=" + binding + "\nissued=" + issued + "\n");
+          NODE
+  verify-release:
+    needs: approve-release
+    name: verify-release ${{ needs.approve-release.outputs.issued }} ${{ needs.approve-release.outputs.binding }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_PHASE: ${{ inputs.phase }}
+    steps:
+      - name: Checkout full history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reject tracked dependency and Cargo overrides
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .npmrc|rust-toolchain|npm-shrinkwrap.json|*/npm-shrinkwrap.json|.cargo|.cargo/*|*/.cargo|*/.cargo/*)
+                echo "forbidden tracked dependency/toolchain override: $path" >&2
+                exit 1
+                ;;
+            esac
+          done < <(git ls-files -z)
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Check approval and previous attempts
+        env:
+          APPROVED_BINDING: ${{ needs.approve-release.outputs.binding }}
+          APPROVED_AT: ${{ needs.approve-release.outputs.issued }}
+        run: node scripts/release-approval.mjs verify
+      - name: Set up pinned Rust
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt
+          rustup toolchain install 1.89.0 --profile minimal
+          rustup toolchain install nightly-2026-08-01 --profile minimal --component llvm-tools-preview
+          rustup default 1.95.0
+      - name: Install npm dependencies
+        run: npm ci --ignore-scripts --registry=https://registry.npmjs.org
+      - name: Install local-phase coverage and browser tools
+        if: inputs.phase == 'local'
+        run: |
+          cargo install cargo-llvm-cov --locked --version 0.9.0
+          npx playwright install chromium
+      - name: Run the explicit release verification lane
+        run: |
+          set -euo pipefail
+          manifest_file="$RUNNER_TEMP/srt-release-manifest.token"
+          trap 'rm -f "$manifest_file"' EXIT
+          manifest_token="$(
+            node -e '
+              const { readFileSync } = require("node:fs");
+              const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+              const token = event.inputs?.releaseManifest;
+              if (token != null && typeof token !== "string") process.exit(2);
+              process.stdout.write(token ?? "");
+            '
+          )"
+          if [[ "$RELEASE_PHASE" == "local" ]]; then
+            if [[ -n "$manifest_token" ]]; then
+              echo "releaseManifest must be empty for local verification" >&2
+              exit 1
+            fi
+          elif [[ ! "$manifest_token" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "releaseManifest is required and must be base64url for remote verification" >&2
+            exit 1
+          fi
+          if [[ -n "$manifest_token" ]]; then
+            printf '::add-mask::%s\n' "$manifest_token"
+          fi
+          umask 077
+          printf '%s\n' "$manifest_token" > "$manifest_file"
+          chmod 600 "$manifest_file"
+          manifest_token="$(<"$manifest_file")"
+          npm run --silent release:verify -- --lane adhoc --version "$RELEASE_VERSION" --phase "$RELEASE_PHASE" --manifest-token "$manifest_token"

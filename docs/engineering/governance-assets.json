@@ -1870,9 +1870,24 @@
         "scripts/core-policy-contracts.mjs",
         "scripts/workflow-policy-contracts.mjs",
         "scripts/github-governance-check.mjs",
+        "scripts/release-approval.mjs",
+        "scripts/templates/release-gate.yml",
+        "scripts/__tests__/release-template.mjs",
         "docs/engineering/github-governance.md"
       ],
       "evidence": [
+        {
+          "path": "scripts/__tests__/governance-workflows.test.mjs",
+          "selector": "release verification depends on an isolated human approval without re-entering the environment"
+        },
+        {
+          "path": "scripts/__tests__/release-approval.test.mjs",
+          "selector": "only confirmed capacity cancellations allow two delayed retries in the same approved run"
+        },
+        {
+          "path": "scripts/__tests__/release-approval.test.mjs",
+          "selector": "a real failure, missing evidence or changed approval cannot be erased by a manual rerun"
+        },
         {
           "path": "scripts/__tests__/governance-workflows.test.mjs",
           "selector": "every GitHub workflow pins the approved Node 24-native actions"

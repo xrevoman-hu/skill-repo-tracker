@@ -72,6 +72,11 @@
     "maxLineBytes": 800,
     "newModuleMaxBytes": 65536,
     "standalone": {
+      "scripts/release-approval.mjs": {
+        "kind": "cli",
+        "owner": "docs/rules/testing-release.md",
+        "retireWhen": "独立演练通过并获准由正式发布工作流引用此脚本时，移除此独立入口登记。"
+      },
       "scripts/pr-evidence.mjs": {
         "kind": "cli",
         "owner": "docs/rules/testing-release.md",

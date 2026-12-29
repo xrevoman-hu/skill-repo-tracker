@@ -70,6 +70,9 @@ graph、现有 secret scanning/push protection、Security audit 与 Weekly resil
 release Environment 唯一 required reviewer 仍为 xrevoman-hu，can_admins_bypass=false；
 两个发布 phase 的人工审批不因 main-only 而取消。
 
+当前[正式发布工作流](../../.github/workflows/release-gate.yml)仍将人工批准和 macOS 验证绑定在同一个作业中。
+[拆分审批与验证的候选模板](../../scripts/templates/README.md)仅供测试，尚未启用。
+
 ## 工作流与只读验收
 
 最终活动 workflow 精确为 CI、Release gate、Security audit、Weekly resilience；A 还保留
