@@ -1,7 +1,7 @@
 # 发布审批拆分模板（待启用）
 
 [候选工作流](release-gate.yml)仅供本地测试和后续独立环境演练。它位于 GitHub Actions 工作流目录之外。
-[正式工作流](../../.github/workflows/release-gate.yml)仍使用单个受保护的 macOS 作业，现有审批和验证方式不变。
+[正式工作流](../../../.github/workflows/release-gate.yml)仍使用单个受保护的 macOS 作业，现有审批和验证方式不变。
 下文描述候选流程，**禁止用于当前正式发布或旧运行**。
 
 ## 发布审批与重试
@@ -15,7 +15,7 @@
 提交 SHA、版本、阶段和清单输入。local 的清单输入留空，remote 使用开发机交接的清单。不得记录
 明文 token。摘要用于比对输入，审批证据须核对 GitHub 审批记录和作业结果。
 
-`verify-release` 依赖审批作业成功，在 `macos-15` 上执行[完整验证](../../docs/rules/testing-release.md)。
+`verify-release` 依赖审批作业成功，在 `macos-15` 上执行[完整验证](../../rules/testing-release.md)。
 除读取仓库内容和 Actions 记录外，仅增加 `checks: read` 复核历史取消注释。验证须在签发后
 2 小时内开始，已开始的验证可正常完成。环境显示成功仅表示审批作业完成，必须另查下游结果。
 

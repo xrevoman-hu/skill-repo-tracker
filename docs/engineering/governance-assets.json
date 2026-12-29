@@ -1871,7 +1871,7 @@
         "scripts/workflow-policy-contracts.mjs",
         "scripts/github-governance-check.mjs",
         "scripts/release-approval.mjs",
-        "scripts/templates/release-gate.yml",
+        "docs/engineering/release-template/release-gate.yml",
         "scripts/__tests__/release-template.mjs",
         "docs/engineering/github-governance.md"
       ],

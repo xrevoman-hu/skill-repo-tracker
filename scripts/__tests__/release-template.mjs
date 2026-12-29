@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import { validateReleaseWorkflowPolicy } from "../workflow-policy-contracts.mjs";
 
-export const candidateYaml = readFileSync(new URL("../templates/release-gate.yml", import.meta.url), "utf8");
+export const candidateYaml = readFileSync(new URL("../../docs/engineering/release-template/release-gate.yml", import.meta.url), "utf8");
 export const activeYaml = readFileSync(new URL("../../.github/workflows/release-gate.yml", import.meta.url), "utf8");
 
 // The active validator accepts only the deployed single job. Check the candidate
