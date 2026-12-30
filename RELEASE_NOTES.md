@@ -1,5 +1,13 @@
 # Release Notes
 
+## v2.1.0
+
+[说明与首次打开 / Notes and first launch](docs/releases/v2.1.0.md) · [正式包与 SHA-256 / Published downloads and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases)
+
+远端检测不再下载源码 ZIP。跟随默认分支的仓库在旧分支失效时会自动切换并保留历史快照。手动指定的 Ref 继续固定。可独立扫描内容，查看失败原因，备份会跳过检测失败及历史记录。
+
+Remote checks skip ZIP downloads. Default tracking switches only when the old branch disappears and keeps historical snapshots. Explicit refs stay pinned. Scan contents separately and review check errors in the repository details. Backups skip failed checks and archived records.
+
 ## v2.0.0
 
 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v2.0.0) · [下载 Apple Silicon DMG / Download](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v2.0.0/Skill.Repo.Tracker_2.0.0_aarch64.dmg) · [数据库升级说明与 Agent 提示词 / Upgrade guide and Agent prompt](docs/releases/v2.0.0.md)

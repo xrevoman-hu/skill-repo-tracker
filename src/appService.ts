@@ -15,13 +15,14 @@ import type {
   UiTask,
   UpdateSettingsRequest,
 } from "./api";
-import { isRepositoryBackupEligible, repositoryBackupTargets } from "./repositoryBackup";
+import { isRepositoryBackupEligible, repositoryBackupCandidates } from "./repositoryBackup";
 import { DemoPromptTransport } from "./demoPromptTransport";
 import { DemoCredentialTransport } from "./demoCredentialTransport";
 import type { CredentialTransport } from "./credentialTypes";
 import type { DeepSeekService } from "./deepseek";
 import type { WorkspaceSession } from "./workspaceAgent";
 import {
+  demoCheckLog,
   initialGithubAccounts,
   initialGithubRepositories,
   initialPlugins,
@@ -99,6 +100,8 @@ export interface AppService {
   bootstrap(): Promise<AppBootstrapSnapshot>;
   refreshWorkspace(current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
   checkRepositories(current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
+  scanRepositoryContents(repoId: string, current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
+  switchRepositoryBranch(repoId: string, expectedRef: string, targetRef: string, current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
   backupRepositories(request: BackupRequest): Promise<BackupResult>;
   updateRepositoryBackupEnabled(repoId: string, backupEnabled: boolean, current: WorkspaceSnapshot): Promise<UiRepository>;
   retryTask(taskId: string, current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
@@ -120,6 +123,8 @@ export interface AppService {
 type TauriTransport = Pick<
   typeof api,
   | "checkRepositories"
+  | "scanRepositoryContents"
+  | "switchRepositoryBranch"
   | "backupRepositories"
   | "updateRepositoryBackupEnabled"
   | "retryTask"
@@ -156,44 +161,35 @@ export class TauriAppService implements AppService {
   }
 
   async bootstrap(): Promise<AppBootstrapSnapshot> {
-    const [
-      repositories,
-      skills,
-      plugins,
-      tasks,
-      settings,
-      githubAccounts,
-      githubRepositories,
-      appMetadata,
-    ] = await Promise.all([
-      this.transport.listRepositories(),
-      this.transport.listSkills(),
-      this.transport.listPlugins(),
-      this.transport.listTasks(),
+    const [workspace, settings, githubAccounts, githubRepositories, appMetadata] = await Promise.all([
+      this.refreshWorkspace(),
       this.transport.getSettings(),
       this.transport.listGithubAccounts(),
       this.transport.listGithubRepositoryCatalog(),
       this.transport.getAppMetadata(),
     ]);
-    return {
-      workspace: { repositories, skills, plugins, tasks },
-      settings,
-      githubAccounts,
-      githubRepositories,
-      appMetadata,
-    };
+    return { workspace, settings, githubAccounts, githubRepositories, appMetadata };
   }
 
-  async refreshWorkspace(_current: WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
-    const [repositories, skills, plugins, tasks] = await Promise.all([
-      this.transport.listRepositories(), this.transport.listSkills(), this.transport.listPlugins(), this.transport.listTasks(),
-    ]);
-    return { repositories, skills, plugins, tasks };
+  refreshWorkspace(_current?: WorkspaceSnapshot) {
+    return this.withRepositoryResults(this.transport.listRepositories());
   }
 
   async checkRepositories(_current: WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
-    const repositories = await this.transport.checkRepositories();
-    const [skills, plugins, tasks] = await Promise.all([
+    return this.withRepositoryResults(await this.transport.checkRepositories());
+  }
+
+  async scanRepositoryContents(repoId: string, _current: WorkspaceSnapshot) {
+    return this.withRepositoryResults(await this.transport.scanRepositoryContents(repoId));
+  }
+
+  async switchRepositoryBranch(repoId: string, expectedRef: string, targetRef: string, _current: WorkspaceSnapshot) {
+    return this.withRepositoryResults(await this.transport.switchRepositoryBranch(repoId, expectedRef, targetRef));
+  }
+
+  private async withRepositoryResults(rows: UiRepository[] | Promise<UiRepository[]>): Promise<WorkspaceSnapshot> {
+    const [repositories, skills, plugins, tasks] = await Promise.all([
+      rows,
       this.transport.listSkills(),
       this.transport.listPlugins(),
       this.transport.listTasks(),
@@ -215,30 +211,20 @@ export class TauriAppService implements AppService {
 
   async retryTask(taskId: string, _current: WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
     await this.transport.retryTask(taskId);
-    const [repositories, skills, plugins, tasks] = await Promise.all([
-      this.transport.listRepositories(),
-      this.transport.listSkills(),
-      this.transport.listPlugins(),
-      this.transport.listTasks(),
-    ]);
-    return { repositories, skills, plugins, tasks };
+    return this.refreshWorkspace();
   }
 
   async addRepository(
     request: AddRepositoryRequest,
     current: WorkspaceSnapshot,
   ): Promise<RepositoryMutationResult> {
-    const repositories = await this.transport.addRepository(request);
-    const [skills, plugins, tasks] = await Promise.all([
-      this.transport.listSkills(),
-      this.transport.listPlugins(),
-      this.transport.listTasks(),
-    ]);
+    const workspace = await this.withRepositoryResults(await this.transport.addRepository(request));
+    const { repositories } = workspace;
     const previousIds = new Set(current.repositories.map((repository) => repository.id));
     const requestedName = normalizeRepositoryName(request.url).toLocaleLowerCase("en-US");
     const requestedMatches = repositories.filter((repository) => (
       normalizeRepositoryName(repository.name).toLocaleLowerCase("en-US") === requestedName
-      && repository.ref === request.refName
+      && repository.checkStatus !== "archived" && repository.ref === (request.refName || repository.branch)
     ));
     const newRepositories = repositories.filter((repository) => !previousIds.has(repository.id));
     const repositoryId = requestedMatches.length === 1
@@ -246,7 +232,7 @@ export class TauriAppService implements AppService {
       : newRepositories.length === 1
         ? newRepositories[0].id
         : "";
-    return { workspace: { repositories, skills, plugins, tasks }, repositoryId };
+    return { workspace, repositoryId };
   }
 
   readSettings() {
@@ -353,34 +339,90 @@ export class DemoAppService implements AppService {
 
   async checkRepositories(current: WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
     const checkedAt = this.now().toISOString();
-    const repositories = this.applyBackupPreferences(current.repositories).map((repository) => ({
-      ...repository,
-      lastChecked: checkedAt,
-      checkStatus: repository.checkStatus === "failed" ? "failed" : "success",
-    }));
-    const succeeded = repositories.filter((repository) => repository.checkStatus === "success").length;
+    let repositories = this.applyBackupPreferences(current.repositories).map((repo) =>
+      repo.sourceType !== "github" || repo.checkStatus === "archived" ? repo : {
+        ...repo,
+        lastChecked: checkedAt,
+        checkStatus: repo.checkStatus === "failed" ? "failed" : "success",
+      });
+    const changes: string[] = [];
+    // Only this fixture models a confirmed loss of a previously followed default.
+    const old = repositories.find(repo => repo.id === "hello" && repo.ref === "master" && repo.checkStatus === "success");
+    if (old) {
+      const switched = this.trackBranch(repositories, old, "main");
+      if (switched) {
+        repositories = switched;
+        changes.push(`${old.name} · ${old.ref} → main`);
+      } else {
+        old.checkStatus = "failed";
+        old.checkError = "已跟踪 main。";
+      }
+    }
+    const checked = repositories.filter(repo => repo.sourceType === "github" && repo.checkStatus !== "archived");
+    const failed = checked.filter(repo => repo.checkStatus === "failed");
+    const succeeded = checked.length - failed.length;
     const task = demoTask(this.now(), {
       kind: "Check remote state",
       target: "All repositories",
-      progress: `${repositories.length} / ${repositories.length}`,
-      status: "success",
-      summary: `${succeeded} success, ${repositories.length - succeeded} failed`,
-      retryable: false,
-      log: ["refresh all remote refs", "preserve failed repository SHA", "recalculate backup states"],
+      progress: `${checked.length} / ${checked.length}`,
+      status: failed.length ? (succeeded ? "partial-success" : "failed") : "success",
+      summary: `${succeeded} success, ${failed.length} failed`,
+      log: [...demoCheckLog, ...changes,
+        ...failed.map(repo => `${repo.name}@${repo.ref} · ${repo.checkError || "check failed"}`)],
     });
     return this.rememberWorkspace({ ...current, repositories, tasks: [task, ...current.tasks] });
   }
 
+  async scanRepositoryContents(repoId: string, current: WorkspaceSnapshot) {
+    const source = current.repositories.find(repo => repo.id === repoId);
+    if (!source || source.sourceType !== "github" || source.checkStatus === "archived") {
+      throw new Error("Repository is not active.");
+    }
+    if (source.checkStatus === "failed") throw new Error(source.checkError || "Source unavailable.");
+    const repositories = this.applyBackupPreferences(current.repositories).map(repo => repo.id === repoId
+      ? { ...repo, type: repo.skills ? "skill repo" : "generic repo", scanPending: false, lastChecked: this.now().toISOString() }
+      : repo);
+    const task = demoTask(this.now(), {
+      kind: "Scan repository", target: `${source.name}@${source.ref}`,
+      summary: "repository contents scanned", log: [source.remoteSha],
+    });
+    return this.rememberWorkspace({ ...current, repositories, tasks: [task, ...current.tasks] });
+  }
+
+  async switchRepositoryBranch(repoId: string, expectedRef: string, targetRef: string, current: WorkspaceSnapshot) {
+    const rows = this.applyBackupPreferences(current.repositories);
+    const old = rows.find(repo => repo.id === repoId);
+    const repositories = old && old.sourceType === "github" && old.checkStatus === "failed"
+      && old.ref === expectedRef && old.suggestedRef === targetRef && targetRef
+      && this.trackBranch(rows, old, targetRef);
+    if (!old || !repositories) throw new Error("Branch change is no longer available.");
+    const task = demoTask(this.now(), {
+      kind: "Switch repository branch", target: old.name,
+      summary: `${expectedRef} → ${targetRef}`, log: [old.id, repositories[0].id],
+    });
+    return this.rememberWorkspace({ ...current, repositories, tasks: [task, ...current.tasks] });
+  }
+
+  private trackBranch(rows: UiRepository[], old: UiRepository, targetRef: string) {
+    if (rows.some(repo => repo.name.toLowerCase() === old.name.toLowerCase() && repo.ref === targetRef)) return;
+    const now = this.now().toISOString();
+    const next: UiRepository = {
+      id: `demo:${old.name}@${targetRef}`, name: old.name, ref: targetRef, branch: targetRef, sourceType: "github",
+      url: old.url, note: old.note, type: "unknown", skills: 0, remoteSha: "9ac12ef", lastChecked: now,
+      addedAt: now, checkStatus: "success", scanPending: true, backupEnabled: old.backupEnabled,
+      lastBackupSha: "none", backupStatus: "never-backed-up", snapshotTime: "Never",
+    };
+    this.backupPreferences.set(old.id, false);
+    return [next, ...rows.map(repo => repo.id === old.id
+      ? { ...old, backupEnabled: false, checkStatus: "archived", suggestedRef: null, checkError: null, scanPending: false }
+      : repo)];
+  }
+
   async backupRepositories(request: BackupRequest): Promise<BackupResult> {
     const currentRepositories = this.applyBackupPreferences(request.repositories);
-    const targets = repositoryBackupTargets(currentRepositories, request.mode, request.repositoryIds);
-    const targetIds = new Set(targets.map((repository) => repository.id));
-    if (!targetIds.size) return clone({ repositories: currentRepositories, tasks: request.tasks });
-    const successfulIds = new Set(
-      currentRepositories
-        .filter((repository) => targetIds.has(repository.id) && repository.checkStatus !== "failed")
-        .map((repository) => repository.id),
-    );
+    const targets = repositoryBackupCandidates(currentRepositories, request.mode, request.repositoryIds);
+    const successfulIds = new Set(targets.filter(isRepositoryBackupEligible).map(repo => repo.id));
+    if (!successfulIds.size) return clone({ repositories: currentRepositories, tasks: request.tasks });
     const repositories = currentRepositories.map((repository) => successfulIds.has(repository.id)
       ? {
           ...repository,
@@ -389,14 +431,13 @@ export class DemoAppService implements AppService {
           snapshotTime: this.now().toISOString(),
         }
       : repository);
-    const failedCount = targetIds.size - successfulIds.size;
+    const failedCount = targets.length - successfulIds.size;
     const task = demoTask(this.now(), {
       kind: "Backup repositories",
       target: request.mode === "selected" ? "Selected repositories" : "Updated repositories",
-      progress: `${successfulIds.size} / ${targetIds.size}`,
+      progress: `${successfulIds.size} / ${targets.length}`,
       status: failedCount ? "partial-success" : "success",
       summary: `${successfulIds.size} success, ${failedCount} skipped`,
-      retryable: false,
       log: [
         "refresh remote state before backup",
         `create ${request.backupRoot}`,
@@ -420,7 +461,9 @@ export class DemoAppService implements AppService {
 
   async updateRepositoryBackupEnabled(repoId: string, backupEnabled: boolean, current: WorkspaceSnapshot) {
     const repository = current.repositories.find((item) => item.id === repoId);
-    if (!repository || repository.sourceType !== "github") throw new Error("Repository does not support remote backups.");
+    if (!repository || repository.sourceType !== "github" || repository.checkStatus === "archived") {
+      throw new Error("Repository does not support remote backups.");
+    }
     this.backupPreferences.set(repoId, backupEnabled);
     return clone({ ...repository, backupEnabled });
   }
@@ -459,19 +502,20 @@ export class DemoAppService implements AppService {
     current: WorkspaceSnapshot,
   ): Promise<RepositoryMutationResult> {
     const name = normalizeRepositoryName(request.url);
+    const ref = request.refName || "main";
     if (!name || current.repositories.some((repository) => (
-      repository.name === name && repository.ref === request.refName
+      repository.name === name && repository.ref === ref
     ))) {
       return Promise.reject(new Error("Repository already exists."));
     }
     const isSkillRepo = name.includes("skill") || name.includes("spec");
     const nameParts = name.split("/");
-    const repositoryId = `demo:${name}@${request.refName}`;
+    const repositoryId = `demo:${name}@${ref}`;
     const repository: UiRepository = {
       id: repositoryId,
       name,
       type: isSkillRepo ? "skill repo" : "generic repo",
-      ref: request.refName,
+      ref,
       skills: isSkillRepo ? 1 : 0,
       remoteSha: isSkillRepo ? "9ac12ef" : "3d20a9f",
       backupEnabled: true,
@@ -480,7 +524,7 @@ export class DemoAppService implements AppService {
       backupStatus: "never-backed-up",
       checkStatus: "success",
       url: `https://github.com/${name}`,
-      branch: request.refName,
+      branch: ref,
       backupPath: `~/SkillRepoBackups/${name}`,
       snapshotTime: "Never",
       recognizedSkills: isSkillRepo
@@ -492,10 +536,7 @@ export class DemoAppService implements AppService {
     const task = demoTask(this.now(), {
       kind: "Scan repository",
       target: name,
-      progress: "1 / 1",
-      status: "success",
       summary: isSkillRepo ? "1 Skill recognized" : "generic repo, 0 Skills",
-      retryable: false,
       log: [
         `normalize ${name}`,
         "fetch remote HEAD SHA",
@@ -563,8 +604,11 @@ export class DemoAppService implements AppService {
   }
 }
 
-function demoTask(now: Date, task: Omit<UiTask, "id">): UiTask {
-  return { id: `${task.kind.toLowerCase().replaceAll(" ", "-")}-${now.getTime()}`, ...task };
+function demoTask(now: Date, task: Pick<UiTask, "kind" | "target" | "summary" | "log"> & Partial<Pick<UiTask, "progress" | "status">>): UiTask {
+  return {
+    id: `${task.kind.toLowerCase().replaceAll(" ", "-")}-${now.getTime()}`,
+    progress: "1 / 1", status: "success", retryable: false, ...task,
+  };
 }
 
 export const fallbackSyncTargets: SyncTarget[] = [
@@ -607,10 +651,7 @@ function demoSuccessfulRetry(now: Date, task: UiTask): UiTask {
   return demoTask(now, {
     kind: task.kind,
     target: task.target,
-    progress: "1 / 1",
-    status: "success",
     summary: "retry completed",
-    retryable: false,
     log: [...task.log, "retry completed without publishing stale state"],
   });
 }

@@ -206,6 +206,42 @@ pub(super) async fn download_zip(
     Ok(bytes)
 }
 
+// Only offer short branch names that can be passed back to GitHub as an
+// unambiguous ref. A normal lookup may also accept a tag or commit ID.
+pub(super) fn valid_branch_suggestion(value: &str) -> bool {
+    let looks_like_sha = value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit());
+    if looks_like_sha
+        || matches!(value, "@" | "HEAD")
+        || value.starts_with('-')
+        || value.starts_with("refs/")
+        || value.ends_with('.')
+        || value.contains("..")
+        || value.contains("@{")
+        || value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c))
+    {
+        return false;
+    }
+    value
+        .split('/')
+        .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+fn no_commit_for_ref(response: &GithubHttpResponse, requested: &str) -> bool {
+    response
+        .body
+        .as_ref()
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .is_some_and(|json| {
+            json["message"]
+                .as_str()
+                .and_then(|message| message.strip_prefix("No commit found for SHA: "))
+                == Some(requested)
+        })
+}
+
 pub(super) async fn fetch_remote_info(
     transport: &dyn GithubHttpAdapter,
     owner: &str,
@@ -213,6 +249,29 @@ pub(super) async fn fetch_remote_info(
     ref_name: &str,
     token: Option<&str>,
     auth: &str,
+) -> Result<RemoteInfo, AppError> {
+    lookup_remote_info(transport, owner, repo, ref_name, token, auth, false).await
+}
+
+pub(super) async fn fetch_confirmed_default(
+    transport: &dyn GithubHttpAdapter,
+    owner: &str,
+    repo: &str,
+    target: &str,
+    token: Option<&str>,
+    auth: &str,
+) -> Result<RemoteInfo, AppError> {
+    lookup_remote_info(transport, owner, repo, target, token, auth, true).await
+}
+
+async fn lookup_remote_info(
+    transport: &dyn GithubHttpAdapter,
+    owner: &str,
+    repo: &str,
+    ref_name: &str,
+    token: Option<&str>,
+    auth: &str,
+    require_default: bool,
 ) -> Result<RemoteInfo, AppError> {
     let repo_response = send_request(
         transport,
@@ -247,16 +306,24 @@ pub(super) async fn fetch_remote_info(
             error.to_string(),
         )
     })?;
-    let full_name = repo_json
-        .get("full_name")
-        .and_then(|value| value.as_str())
+    let reported_name = repo_json["full_name"].as_str();
+    let reported_default = repo_json["default_branch"].as_str();
+    // Fallbacks used for ordinary lookups cannot authorize changing the tracked ref.
+    let same_repository = !owner.is_empty()
+        && !repo.is_empty()
+        && reported_name.and_then(|name| name.split_once('/')) == Some((owner, repo));
+    let confirmed_default =
+        reported_default.filter(|branch| same_repository && valid_branch_suggestion(branch));
+    if require_default && confirmed_default != Some(ref_name) {
+        return Err(AppError::new(
+            "repository_branch_changed",
+            "仓库或默认分支已变化，请重新检测后再确认。",
+        ));
+    }
+    let full_name = reported_name
         .map(str::to_string)
         .unwrap_or_else(|| format!("{owner}/{repo}"));
-    let default_branch = repo_json
-        .get("default_branch")
-        .and_then(|value| value.as_str())
-        .unwrap_or("main")
-        .to_string();
+    let default_branch = reported_default.unwrap_or("main").to_string();
     let resolved_ref = if ref_name.trim().is_empty() {
         default_branch.clone()
     } else {
@@ -277,7 +344,20 @@ pub(super) async fn fetch_remote_info(
     match commit_response.status {
         200 => {}
         401 | 403 | 429 => return Err(rejection_error(&commit_response, auth)),
-        404 => return Err(AppError::new("ref_not_found", "指定 ref 不存在。")),
+        404 | 422 if no_commit_for_ref(&commit_response, &resolved_ref) => {
+            let mut error = AppError::new("ref_not_found", "指定 ref 不存在。");
+            error.details = confirmed_default
+                .filter(|branch| *branch != resolved_ref)
+                .map(str::to_string);
+            return Err(error);
+        }
+        // A plain 404 may also mean restricted access. It cannot authorize switching.
+        404 => {
+            return Err(AppError::new(
+                "ref_not_found",
+                "找不到指定提交或无权访问，请核对 Ref 和账号。",
+            ))
+        }
         status => {
             return Err(AppError::with_details(
                 "github_error",
@@ -297,6 +377,7 @@ pub(super) async fn fetch_remote_info(
     let sha = commit_json
         .get("sha")
         .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| AppError::new("github_error", "GitHub 响应缺少 sha。"))?
         .to_string();
     let (canonical_owner, canonical_repo) = full_name

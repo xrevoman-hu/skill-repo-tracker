@@ -61,7 +61,7 @@ args = ["--mcp", "--scope", "all"]
 | 目标 | 工具示例 | 操作要点 |
 |---|---|---|
 | 查看目录、追踪项目 | `list_github_accounts`、`list_github_repository_catalog`、`add_repository_from_github`、`set_github_star` | 账号授权留在桌面。区分本地追踪和修改远端 Star |
-| 检测及备份 | `list_repositories`、`check_repositories`、`backup_repositories`、`list_backup_history` | 省略 repoIds 时按业务默认范围操作。确认先前是否已执行 |
+| 检测及备份 | `list_repositories`、`check_repositories`、`backup_repositories`、`list_backup_history` | 省略 repoIds 时按业务默认范围操作。检测会在旧默认分支失效时自动跟随已核实的新默认分支。切换后重新列出仓库并使用新 ID。检测不更新内容索引 |
 | 管理技能 | `list_skills`、`get_skill_detail`、`install_skill`、`update_skill`、`update_skill_sync_targets` | 入库与更新只写主库。复制目标继承用 inherit 和空数组，自定义用 custom 与目标 ID。Codex、Claude Code 链接、集中整理和项目导出只在桌面操作。冲突时先审阅文件，再校验和确认 |
 | 管理插件入口 | `list_plugins`、`get_plugin_detail` | 返回的安装命令仅供阅读 |
 | 提示词和标签 | `list_prompts`、`get_prompt_detail`、`update_prompt`、`list_prompt_tags`、`merge_prompt_tags` | 更新带原 revision，排序同时带库版本。导入导出用本机对话框 |

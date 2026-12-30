@@ -31,10 +31,30 @@ fn required(db: &Connection, id: &str) -> Result<SkillRecord, AppError> {
 }
 
 fn stamp(db: &Connection, id: &str) -> Result<String, AppError> {
-    Ok(db.query_row(
+    db.query_row(
         "SELECT json_array(s.instance_id,s.source_rev,s.repo_id,s.path,s.ref_name,r.account_epoch,r.verified_sha,r.binding_invalid,r.source_identity,r.local_path,r.remote_sha)
-         FROM skills s JOIN repositories r ON r.id=s.repo_id WHERE s.id=?1 AND s.deleted_at IS NULL",
-        [id], |r|r.get(0))?)
+         FROM skills s JOIN repositories r ON r.id=s.repo_id WHERE s.id=?1 AND s.deleted_at IS NULL AND r.check_status<>'archived'",
+        [id], |r|r.get(0)).optional()?.ok_or_else(changed)
+}
+
+// A fetch can itself rescan and advance the head. Recheck the resulting SHA and
+// the original binding under the same lock as the operation using those bytes.
+fn check_fetched_source(db: &Connection, repo: &RepoRecord, sha: &str) -> Result<(), AppError> {
+    let current = load_repository(db, &repo.id)?.ok_or_else(changed)?;
+    if current.created_at != repo.created_at
+        || current.github_account_id != repo.github_account_id
+        || current.ref_name != repo.ref_name
+        || current.owner != repo.owner
+        || current.repo != repo.repo
+        || current.remote_sha != sha
+        || current
+            .verified_sha
+            .as_deref()
+            .is_some_and(|verified| verified != sha)
+    {
+        return Err(changed());
+    }
+    skill_fetch::check_binding(db, &current, repo.account_epoch)
 }
 
 pub(crate) fn library_path(db: &Connection, skill: &SkillRecord) -> Result<PathBuf, AppError> {
@@ -147,6 +167,9 @@ pub(crate) async fn prepare_export_sources(
         };
         let _guard = state.filesystem_lock.acquire()?;
         let db = state.db.lock().expect("db mutex poisoned");
+        if let Some(files) = &remote {
+            check_fetched_source(&db, &repo, &files.sha)?;
+        }
         for old in skills {
             let skill = required(&db, &old.id)?;
             let id = &skill.id;
@@ -438,6 +461,9 @@ pub(super) async fn store(
     let db = state.db.lock().expect("db mutex poisoned");
     let current = required(&db, id)?;
     validate_skill_action_mode(&current, mode)?;
+    if repo.source_type == "github" {
+        check_fetched_source(&db, &repo, &sha)?;
+    }
     if current.name!=skill.name || !db.query_row("SELECT EXISTS(SELECT 1 FROM skills s JOIN repositories r ON s.repo_id=r.id WHERE s.id=?1 AND instance_id=?2 AND r.remote_sha=?3 AND r.binding_invalid=0)",params![id,instance,sha],|r|r.get::<_,bool>(0))?{return Err(changed())}
     if let Some(origin) = local_origin {
         let (path, actual) = local_tree(&db, &current)?;
@@ -506,7 +532,12 @@ pub(super) fn matches_conflict_source(
         return Ok(false);
     }
     if current.source_type == "github" {
-        return Ok(true);
+        return Ok(current.check_status != "archived"
+            && current.created_at == expected.created_at
+            && current.account_epoch == expected.account_epoch
+            && current.remote_sha == expected.remote_sha
+            && current.verified_sha.as_deref() == Some(&current.remote_sha)
+            && current.verified_sha == expected.verified_sha);
     }
     let (_, tree) = local_tree(db, skill)?;
     Ok(skill.remote_hash.as_ref() == Some(&tree.canonical_hash()))

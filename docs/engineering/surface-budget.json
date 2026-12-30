@@ -241,6 +241,16 @@
         "purpose": "Shipped Tauri command boundary."
       },
       {
+        "id": "repository_checks::scan_repository_contents",
+        "status": "active",
+        "purpose": "Refresh the skill, plugin and README index for one tracked GitHub repository on explicit request (ADR 0021)."
+      },
+      {
+        "id": "repository_checks::switch_repository_branch",
+        "status": "active",
+        "purpose": "Revalidate a missing ref and its proposed default before preserving the old branch and starting a separate track (ADR 0021)."
+      },
+      {
         "id": "check_repositories",
         "status": "active",
         "purpose": "Shipped Tauri command boundary."

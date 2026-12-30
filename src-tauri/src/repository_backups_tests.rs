@@ -26,7 +26,7 @@ impl CredentialStore for EmptyCredentials {
 #[derive(Default)]
 struct BackupGithub {
     requests: Mutex<Vec<String>>,
-    disable_on_archive: Mutex<Option<PathBuf>>,
+    on_archive: Mutex<Option<(PathBuf, &'static str)>>,
     fail_path: Option<&'static str>,
     canonical_name: Option<&'static str>,
 }
@@ -45,11 +45,9 @@ impl GithubHttpAdapter for BackupGithub {
             });
         }
         let body = if path.contains("/zipball/") {
-            if let Some(database_path) = self.disable_on_archive.lock().unwrap().take() {
+            if let Some((database_path, update)) = self.on_archive.lock().unwrap().take() {
                 let connection = Connection::open(database_path).unwrap();
-                connection
-                    .execute("UPDATE repositories SET backup_enabled = 0", [])
-                    .unwrap();
+                connection.execute(update, []).unwrap();
             }
             b"PK\x03\x04fictional repository archive".to_vec()
         } else if path.contains("/commits/") {
@@ -222,6 +220,47 @@ fn repositories_resolving_to_the_same_remote_keep_distinct_backup_files() {
 }
 
 #[test]
+fn selected_alias_does_not_advance_the_canonical_record_or_the_verified_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let github = Arc::new(BackupGithub {
+        canonical_name: Some("example/renamed"),
+        ..BackupGithub::default()
+    });
+    let state = state_for_backup(root.path(), github);
+    let (alias, canonical) = {
+        let db = state.db.lock().unwrap();
+        (
+            save_repo(&db, "formerly", true),
+            save_repo(&db, "renamed", true),
+        )
+    };
+    let result = tauri::async_runtime::block_on(backup_repositories_inner(
+        BackupRepositoriesRequest {
+            mode: "selected".into(),
+            repo_ids: Some(vec![alias.clone()]),
+        },
+        &state,
+    ))
+    .unwrap();
+    assert_eq!(result.data.unwrap()[0].status, "success");
+    let db = state.db.lock().unwrap();
+    let original = load_repository(&db, &alias).unwrap().unwrap();
+    assert_eq!(original.name, "example/formerly");
+    assert_eq!(original.last_backup_sha.as_deref(), Some("new-sha"));
+    let verified: String = db
+        .query_row(
+            "SELECT verified_sha FROM repositories WHERE id=?1",
+            [&alias],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(verified, "old-sha");
+    let other = load_repository(&db, &canonical).unwrap().unwrap();
+    assert_eq!(other.remote_sha, "old-sha");
+    assert!(other.last_backup_sha.is_none() && other.backup_path.is_none());
+}
+
+#[test]
 fn preference_defaults_true_and_survives_retracking_and_check_refresh() {
     let conn = Connection::open_in_memory().unwrap();
     migrate(&conn).unwrap();
@@ -243,7 +282,8 @@ fn preference_defaults_true_and_survives_retracking_and_check_refresh() {
     )
     .unwrap();
     assert!(repo.backup_enabled);
-    assert_eq!(repo.backup_status, "updated-not-backed-up");
+    assert_eq!(repo.last_backup_sha, "none");
+    assert_eq!(repo.backup_status, "never-backed-up");
     assert!(serde_json::to_value(repo).unwrap()["backupEnabled"]
         .as_bool()
         .unwrap());
@@ -271,6 +311,25 @@ fn preference_rejects_unknown_and_local_repositories() {
         assert_eq!(error.code, "repository_backup_preference_unavailable");
     }
     assert!(load_repository(&conn, &id).unwrap().unwrap().backup_enabled);
+}
+
+#[test]
+fn archived_branch_cannot_be_reenabled_as_a_backup_target() {
+    let conn = Connection::open_in_memory().unwrap();
+    migrate(&conn).unwrap();
+    let id = save_repo(&conn, "history", false);
+    conn.execute("UPDATE repositories SET check_status='archived'", [])
+        .unwrap();
+    let error = set_repository_backup_enabled(
+        &conn,
+        &UpdateRepositoryBackupEnabledRequest {
+            repo_id: id.clone(),
+            backup_enabled: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "repository_backup_preference_unavailable");
+    assert!(!load_repository(&conn, &id).unwrap().unwrap().backup_enabled);
 }
 
 #[test]
@@ -360,22 +419,64 @@ fn every_backup_mode_skips_disabled_repositories_without_network_files_or_tasks(
 }
 
 #[test]
+fn failed_and_archived_rows_are_excluded_in_every_mode_even_when_enabled() {
+    let root = tempfile::tempdir().unwrap();
+    let github = Arc::new(BackupGithub::default());
+    let state = state_for_backup(root.path(), github.clone());
+    let ids = {
+        let db = state.db.lock().unwrap();
+        ["failed", "archived"].map(|status| {
+            let id = save_repo(&db, status, true);
+            db.execute(
+                "UPDATE repositories SET check_status = ?2 WHERE id = ?1",
+                params![id, status],
+            )
+            .unwrap();
+            id
+        })
+    };
+    for mode in ["selected", "all", "updated"] {
+        let response = tauri::async_runtime::block_on(backup_repositories_inner(
+            BackupRepositoriesRequest {
+                mode: mode.into(),
+                repo_ids: Some(ids.to_vec()),
+            },
+            &state,
+        ))
+        .unwrap();
+        assert!(response.data.unwrap().is_empty(), "mode={mode}");
+    }
+    assert!(github.requests.lock().unwrap().is_empty());
+    assert!(!root.path().join("backups").exists());
+    assert!(crate::load_ui_tasks(&state.db.lock().unwrap())
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn mixed_selected_backup_only_persists_enabled_repository() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("backups")).unwrap();
     let github = Arc::new(BackupGithub::default());
     let state = state_for_backup(root.path(), github.clone());
-    let (allowed, excluded) = {
+    let (allowed, excluded, failed) = {
         let db = state.db.lock().unwrap();
+        let failed = save_repo(&db, "failed", true);
+        db.execute(
+            "UPDATE repositories SET check_status = 'failed' WHERE id = ?1",
+            [&failed],
+        )
+        .unwrap();
         (
             save_repo(&db, "allowed", true),
             save_repo(&db, "excluded", false),
+            failed,
         )
     };
     let response = tauri::async_runtime::block_on(backup_repositories_inner(
         BackupRepositoriesRequest {
             mode: "selected".into(),
-            repo_ids: Some(vec![excluded.clone(), allowed.clone()]),
+            repo_ids: Some(vec![excluded.clone(), allowed.clone(), failed]),
         },
         &state,
     ))
@@ -412,6 +513,20 @@ fn mixed_selected_backup_only_persists_enabled_repository() {
 
 #[test]
 fn disabling_during_download_discards_new_content_and_preserves_old_backup() {
+    skipped_during_download("UPDATE repositories SET backup_enabled = 0", false);
+}
+
+#[test]
+fn failure_or_archive_during_download_discards_the_new_zip() {
+    for update in [
+        "UPDATE repositories SET check_status = 'failed'",
+        "UPDATE repositories SET check_status = 'archived'",
+    ] {
+        skipped_during_download(update, true);
+    }
+}
+
+fn skipped_during_download(update: &'static str, enabled: bool) {
     let root = tempfile::tempdir().unwrap();
     let backup_root = root.path().join("backups");
     std::fs::create_dir(&backup_root).unwrap();
@@ -419,7 +534,7 @@ fn disabling_during_download_discards_new_content_and_preserves_old_backup() {
     std::fs::write(&old_path, b"previous backup").unwrap();
     let github = Arc::new(BackupGithub::default());
     let state = state_for_backup(root.path(), github.clone());
-    *github.disable_on_archive.lock().unwrap() = Some(state.db_path.clone());
+    *github.on_archive.lock().unwrap() = Some((state.db_path.clone(), update));
     let id = {
         let db = state.db.lock().unwrap();
         let id = save_repo(&db, "cancel-download", true);
@@ -444,7 +559,7 @@ fn disabling_during_download_discards_new_content_and_preserves_old_backup() {
     assert_eq!(std::fs::read(&old_path).unwrap(), b"previous backup");
     let db = state.db.lock().unwrap();
     let repo = load_repository(&db, &id).unwrap().unwrap();
-    assert!(!repo.backup_enabled);
+    assert_eq!(repo.backup_enabled, enabled);
     assert_eq!(repo.last_backup_sha.as_deref(), Some("previous-sha"));
     let tasks: i64 = db
         .query_row("SELECT COUNT(*) FROM backup_jobs", [], |row| row.get(0))
@@ -460,6 +575,9 @@ fn historical_retry_payload_reevaluates_current_backup_preference() {
     let retry_request = {
         let db = state.db.lock().unwrap();
         let id = save_repo(&db, "retry-preference", true);
+        let failed = save_repo(&db, "retry-failed", true);
+        let archived = save_repo(&db, "retry-archived", true);
+        let legacy = save_repo(&db, "retry-legacy", true);
         crate::insert_retryable_task(
             &db,
             crate::TaskWrite {
@@ -475,8 +593,25 @@ fn historical_retry_payload_reevaluates_current_backup_preference() {
             crate::RETRY_BACKUP_REPOSITORIES,
             &BackupRepositoriesRequest {
                 mode: "selected".into(),
-                repo_ids: Some(vec![id.clone()]),
+                repo_ids: Some(vec![
+                    id.clone(),
+                    failed.clone(),
+                    archived.clone(),
+                    legacy.clone(),
+                ]),
             },
+        )
+        .unwrap();
+        for (repo_id, status) in [(failed, "failed"), (archived, "archived")] {
+            db.execute(
+                "UPDATE repositories SET check_status = ?2 WHERE id = ?1",
+                params![repo_id, status],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "UPDATE repositories SET backup_status='check-failed' WHERE id=?1",
+            [legacy],
         )
         .unwrap();
         set_repository_backup_enabled(
@@ -548,6 +683,14 @@ fn updated_and_all_modes_apply_current_eligibility_before_network_requests() {
         let tasks = response.data.unwrap();
         assert_eq!(tasks[0].status, "success");
         let expected_count = if mode == "all" { 2 } else { 1 };
+        assert_eq!(
+            tasks[0].target,
+            if mode == "all" {
+                "All repositories"
+            } else {
+                "Updated repositories"
+            }
+        );
         assert_eq!(
             tasks[0].progress,
             format!("{expected_count} / {expected_count}")
@@ -646,6 +789,7 @@ fn missing_bound_credentials_record_failure_without_anonymous_network_fallback()
     let tasks = response.data.unwrap();
     assert_eq!(tasks[0].status, "failed");
     assert_eq!(tasks[0].progress, "0 / 1");
+    assert_eq!(tasks[0].target, "Selected repositories");
     assert!(tasks[0]
         .log
         .iter()
@@ -728,6 +872,7 @@ fn finalization_database_failure_rolls_back_snapshot_cleans_files_and_records_fa
     assert_eq!(manifests, 0);
     let tasks = crate::load_ui_tasks(&db).unwrap();
     assert_eq!(tasks.len(), 1, "rolled-back success task must not survive");
+    assert_eq!(tasks[0].target, "Selected repositories");
     assert_eq!(tasks[0].status, "failed");
     assert!(tasks[0]
         .log

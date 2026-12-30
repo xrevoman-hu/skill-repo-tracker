@@ -231,6 +231,7 @@ pub(super) async fn conflict_revision(
     state: &AppState,
     repo: &RepoRecord,
 ) -> Result<String, AppError> {
+    skill_fetch::require_active(repo, false)?;
     // Local trees are read and compared under the mutation lock in both commands.
     if repo.source_type == "local" {
         return Ok(repo.remote_sha.clone());

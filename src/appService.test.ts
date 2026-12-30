@@ -80,6 +80,8 @@ describe("AppService adapters", () => {
       openSource: true,
     };
     const transport = {
+      scanRepositoryContents: vi.fn(),
+      switchRepositoryBranch: vi.fn(),
       checkRepositories: vi.fn().mockResolvedValue([repository]),
       updateRepositoryBackupEnabled: vi.fn(),
       backupRepositories: vi.fn().mockResolvedValue([]),
@@ -120,6 +122,8 @@ describe("AppService adapters", () => {
 
   it("keeps Tauri transport outside product controllers", async () => {
     const transport = {
+      scanRepositoryContents: vi.fn(),
+      switchRepositoryBranch: vi.fn(),
       checkRepositories: vi.fn().mockResolvedValue([repository]),
       updateRepositoryBackupEnabled: vi.fn(),
       backupRepositories: vi.fn().mockResolvedValue([]),
@@ -188,6 +192,8 @@ describe("AppService adapters", () => {
       log: [],
     };
     const transport = {
+      scanRepositoryContents: vi.fn(),
+      switchRepositoryBranch: vi.fn(),
       checkRepositories: vi.fn().mockResolvedValue([]),
       updateRepositoryBackupEnabled: vi.fn(),
       backupRepositories: vi.fn().mockResolvedValue([]),
@@ -257,6 +263,81 @@ describe("AppService adapters", () => {
     expect(first.repositories[0].lastChecked).toBe("2026-06-30T10:00:00.000Z");
     expect(second.repositories[0].lastChecked).toBe(first.repositories[0].lastChecked);
     expect(second.tasks[0].id).toBe(first.tasks[0].id);
+  });
+
+  it("reloads skills, plugins and tasks after scanning or switching, without another check", async () => {
+    const transport = makeTauriTransport();
+    transport.scanRepositoryContents.mockResolvedValue([repository]);
+    const old = { ...repository, id: "old", ref: "master", checkStatus: "archived" };
+    transport.switchRepositoryBranch.mockResolvedValue([old, repository]);
+    const service = new TauriAppService(transport);
+    const empty = emptyWorkspace();
+    await expect(service.scanRepositoryContents("repo-1", empty)).resolves.toEqual({ ...empty, repositories: [repository] });
+    await expect(service.switchRepositoryBranch("old", "master", "main", empty))
+      .resolves.toEqual({ ...empty, repositories: [old, repository] });
+    expect(transport.scanRepositoryContents).toHaveBeenCalledWith("repo-1");
+    expect(transport.switchRepositoryBranch).toHaveBeenCalledWith("old", "master", "main");
+    expect(transport.listSkills).toHaveBeenCalledTimes(2);
+    expect(transport.listPlugins).toHaveBeenCalledTimes(2);
+    expect(transport.listTasks).toHaveBeenCalledTimes(2);
+    expect(transport.checkRepositories).not.toHaveBeenCalled();
+  });
+
+  it("switches a lost default once and preserves watch-only backups, fixed refs and unverified sources", async () => {
+    const service = new DemoAppService();
+    const { workspace } = await service.bootstrap();
+    const old = workspace.repositories.find(row => row.id === "hello")!;
+    await service.updateRepositoryBackupEnabled(old.id, false, workspace);
+    const next = await service.checkRepositories(workspace);
+    expect(next.repositories.find(row => row.id === old.id)).toMatchObject({
+      ref: "master", checkStatus: "archived", lastBackupSha: old.lastBackupSha, snapshotTime: old.snapshotTime,
+    });
+    expect(next.repositories.find(row => row.name === old.name && row.ref === "main")).toMatchObject({
+      checkStatus: "success", backupEnabled: false, scanPending: true, lastBackupSha: "none", skills: 0,
+    });
+    expect(next.repositories.find(row => row.id === "missing")).toMatchObject({
+      ref: "master", checkStatus: "failed", suggestedRef: "main",
+    });
+    expect(next.repositories.find(row => row.id === "linux")).toMatchObject({ ref: "master", checkStatus: "success" });
+    expect(next.skills).toEqual(workspace.skills);
+    expect(next.tasks[0].log.join("\n")).toContain("example-org/hello-world · master → main");
+    const again = await service.checkRepositories(next);
+    expect(again.repositories).toHaveLength(workspace.repositories.length + 1);
+    expect(again.tasks[0].log.join("\n")).not.toContain("master → main");
+  });
+
+  it("does not archive a followed branch when its replacement is already tracked", async () => {
+    const service = new DemoAppService();
+    const { workspace } = await service.bootstrap();
+    const old = workspace.repositories.find(row => row.id === "hello")!;
+    const existing = { ...old, id: "existing", ref: "main", branch: "main" };
+    const checked = await service.checkRepositories({ ...workspace, repositories: [old, existing] });
+    expect(checked.repositories).toHaveLength(2);
+    expect(checked.repositories[0]).toMatchObject({ id: "hello", checkStatus: "failed" });
+    expect(checked.repositories[1]).toMatchObject({ id: "existing", lastBackupSha: existing.lastBackupSha });
+    expect(checked.tasks[0].log.join("\n")).toContain("已跟踪 main");
+  });
+
+  it("retains archived associations, enforces expected refs and never overwrites a tracked target", async () => {
+    const service = new DemoAppService();
+    const old = { ...repository, id: "old", ref: "master", backupEnabled: false, checkStatus: "failed",
+      suggestedRef: "main", lastBackupSha: "old-sha", readmeSearchText: "old README" };
+    const current = { ...emptyWorkspace(), repositories: [old] };
+    await expect(service.switchRepositoryBranch("old", "other", "main", current)).rejects.toThrow();
+    await expect(service.switchRepositoryBranch("old", "master", "main", {
+      ...current, repositories: [old, repository],
+    })).rejects.toThrow();
+    const next = await service.switchRepositoryBranch("old", "master", "main", current);
+    const checked = await service.checkRepositories(next);
+    expect(checked.repositories.find(row => row.ref === "master")).toMatchObject({
+      checkStatus: "archived", backupEnabled: false, lastBackupSha: "old-sha", readmeSearchText: "old README",
+    });
+    expect(checked.repositories.find(row => row.ref === "main")).toMatchObject({
+      checkStatus: "success", backupEnabled: false, lastBackupSha: "none", scanPending: true, skills: 0,
+    });
+    expect(checked.tasks[0].progress).toBe("1 / 1");
+    await expect(service.scanRepositoryContents("old", checked)).rejects.toThrow();
+    await expect(service.updateRepositoryBackupEnabled("old", true, checked)).rejects.toThrow();
   });
 
   it("keeps update checks offline and deterministic in demo mode", async () => {
@@ -420,6 +501,18 @@ describe("AppService adapters", () => {
     })).resolves.toMatchObject({
       repositoryId: "repo-requested-new",
     });
+  });
+
+  it("selects the resolved default rather than an existing archived ref when Ref is left blank", async () => {
+    const old = { ...repository, ref: "main", branch: "main", checkStatus: "archived" };
+    const added = { ...repository, id: "trunk", ref: "trunk", branch: "trunk" };
+    const other = { ...repository, id: "other", name: "other/name" };
+    const transport = makeTauriTransport();
+    transport.addRepository.mockResolvedValue([old, other, added]);
+    const request = { url: repository.name, refName: "", note: "" };
+    const result = await new TauriAppService(transport).addRepository(request, { ...emptyWorkspace(), repositories: [old] });
+    expect(result.repositoryId).toBe(added.id);
+    expect(transport.addRepository).toHaveBeenCalledWith(request);
   });
 
   it("fails closed when multiple unrelated repositories are added concurrently", async () => {
@@ -756,6 +849,8 @@ const defaultSettings: AppSettings = {
 
 function makeTauriTransport() {
   return {
+    scanRepositoryContents: vi.fn(),
+    switchRepositoryBranch: vi.fn(),
     checkRepositories: vi.fn().mockResolvedValue([] as UiRepository[]),
     updateRepositoryBackupEnabled: vi.fn(),
     backupRepositories: vi.fn().mockResolvedValue([] as UiTask[]),

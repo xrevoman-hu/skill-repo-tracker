@@ -599,6 +599,7 @@ fn remote_info_validates_repository_and_commit_payloads() {
     for (commit_body, expected_message) in [
         (b"not-json".as_slice(), "GitHub 提交响应解析失败。"),
         (b"{}".as_slice(), "GitHub 响应缺少 sha。"),
+        (br#"{"sha":" "}"#.as_slice(), "GitHub 响应缺少 sha。"),
     ] {
         let transport = FakeGithubHttp::responding([
             response(200, br#"{"default_branch":"main"}"#.to_vec()),
@@ -640,6 +641,149 @@ fn remote_info_classifies_commit_statuses_after_a_valid_repository() {
         assert_eq!(error.code, expected_code, "status={status}");
         assert_eq!(transport.requests().len(), 2, "status={status}");
     }
+}
+
+fn failed_commit_lookup(repo: &str, status: u16, body: &str) -> crate::AppError {
+    let transport = FakeGithubHttp::responding([
+        response(200, repo.as_bytes()),
+        response(status, body.as_bytes()),
+    ]);
+    let error = tauri::async_runtime::block_on(super::fetch_remote_info(
+        &transport,
+        "example-org",
+        "fictional-repository",
+        "old/ref",
+        None,
+        "none",
+    ))
+    .unwrap_err();
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].url.ends_with("/commits/old%2Fref"));
+    error
+}
+
+#[test]
+fn missing_commit_offers_only_the_declared_default_of_the_tracked_repository() {
+    let repo = r#"{"full_name":"example-org/fictional-repository","default_branch":"release/v2"}"#;
+    let missing = r#"{"message":"No commit found for SHA: old/ref","extra":"unused"}"#;
+    for (status, body) in [(404, missing), (422, missing)] {
+        let error = failed_commit_lookup(repo, status, body);
+        assert_eq!(error.code, "ref_not_found");
+        assert_eq!(error.details.as_deref(), Some("release/v2"));
+    }
+    for metadata in [
+        r#"{"default_branch":"main"}"#,
+        r#"{"full_name":"example-org/fictional-repository"}"#,
+        r#"{"full_name":"renamed/fictional-repository","default_branch":"main"}"#,
+        r#"{"full_name":"example-org/fictional-repository","default_branch":"old/ref"}"#,
+        r#"{"full_name":"example-org/fictional-repository","default_branch":"../new"}"#,
+    ] {
+        let error = failed_commit_lookup(metadata, 422, missing);
+        assert_eq!(error.code, "ref_not_found");
+        assert!(error.details.is_none(), "{metadata}");
+    }
+}
+
+#[test]
+fn validation_errors_and_access_rejections_never_offer_a_branch_switch() {
+    let repo = r#"{"full_name":"example-org/fictional-repository","default_branch":"main"}"#;
+    for body in ["{}", r#"{"message":"Not Found"}"#] {
+        let error = failed_commit_lookup(repo, 404, body);
+        assert_eq!(error.code, "ref_not_found");
+        assert!(error.details.is_none());
+    }
+    for body in [
+        "not-json",
+        r#"{"message":"Validation Failed"}"#,
+        r#"{"message":"No commit found for SHA: old/ref-other"}"#,
+    ] {
+        let error = failed_commit_lookup(repo, 422, body);
+        assert_eq!(error.code, "github_error");
+        assert_eq!(error.details.as_deref(), Some("422"));
+    }
+    for (status, expected) in [
+        (403, "github_forbidden"),
+        (429, "github_secondary_rate_limited"),
+    ] {
+        let error = failed_commit_lookup(
+            repo,
+            status,
+            r#"{"message":"No commit found for SHA: old/ref"}"#,
+        );
+        assert_eq!(error.code, expected);
+    }
+}
+
+#[test]
+fn branch_suggestion_rejects_malformed_refs_and_ambiguous_names() {
+    for name in ["main", "release/v2.0", "开发/版本-1"] {
+        assert!(super::valid_branch_suggestion(name));
+    }
+    for name in [
+        "",
+        "HEAD",
+        "@",
+        "-main",
+        "refs/heads/main",
+        "release.",
+        "/x",
+        "x/",
+        "x//y",
+        "x/.y",
+        "x.lock/y",
+        "x..y",
+        "x@{y",
+        "a b",
+        "a\nb",
+        "a\\b",
+        "a:b",
+        "a?b",
+        "0123456789abcdef0123456789abcdef01234567",
+    ] {
+        assert!(!super::valid_branch_suggestion(name), "{name:?}");
+    }
+}
+
+#[test]
+fn confirmed_default_requires_explicit_unchanged_metadata_before_resolving_commit() {
+    for metadata in [
+        r#"{"full_name":"example-org/fictional-repository"}"#,
+        r#"{"default_branch":"main"}"#,
+        r#"{"full_name":"example-org/fictional-repository","default_branch":"new"}"#,
+        r#"{"full_name":"renamed/fictional-repository","default_branch":"main"}"#,
+    ] {
+        let http = FakeGithubHttp::responding([response(200, metadata.as_bytes())]);
+        let error = tauri::async_runtime::block_on(super::fetch_confirmed_default(
+            &http,
+            "example-org",
+            "fictional-repository",
+            "main",
+            None,
+            "none",
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, "repository_branch_changed");
+        assert_eq!(http.requests().len(), 1);
+    }
+    let http = FakeGithubHttp::responding([
+        response(
+            200,
+            br#"{"full_name":"example-org/fictional-repository","default_branch":"main"}"#.to_vec(),
+        ),
+        response(200, br#"{"sha":"fictional-commit"}"#.to_vec()),
+    ]);
+    let remote = tauri::async_runtime::block_on(super::fetch_confirmed_default(
+        &http,
+        "example-org",
+        "fictional-repository",
+        "main",
+        None,
+        "none",
+    ))
+    .unwrap();
+    assert_eq!(remote.resolved_ref, "main");
+    assert_eq!(remote.sha, "fictional-commit");
 }
 
 #[test]

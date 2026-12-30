@@ -5,8 +5,8 @@
   "hotSpots": {
     "src/App.tsx": {
       "status": "active",
-      "maxLines": 5024,
-      "maxBytes": 182310,
+      "maxLines": 4956,
+      "maxBytes": 181581,
       "targetLines": 700,
       "adr": "docs/adr/0007-staged-modularization.md"
     },
@@ -33,8 +33,8 @@
     },
     "src-tauri/src/lib.rs": {
       "status": "active",
-      "maxLines": 9845,
-      "maxBytes": 336587,
+      "maxLines": 9808,
+      "maxBytes": 335364,
       "targetLines": 500,
       "adr": "docs/adr/0007-staged-modularization.md"
     },

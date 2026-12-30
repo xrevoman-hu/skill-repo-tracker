@@ -34,6 +34,16 @@ describe("governed Tauri API boundary", () => {
     });
   });
 
+  it("scans one repository or switches only the confirmed ref pair", async () => {
+    const { api } = await import("./api");
+    await api.scanRepositoryContents("repo-42");
+    await api.switchRepositoryBranch("repo-42", "master", "main");
+    expect(invoke.mock.calls).toEqual([
+      ["scan_repository_contents", { request: { repoId: "repo-42" } }],
+      ["switch_repository_branch", { request: { repoId: "repo-42", expectedRef: "master", targetRef: "main" } }],
+    ]);
+  });
+
   it("does not expose the removed persistent schedule writer", async () => {
     const { api } = await import("./api");
     expect("configureSchedule" in api).toBe(false);

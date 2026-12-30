@@ -299,6 +299,46 @@ fn library_and_repository_guards_include_restore_records_and_legacy_scan_aliases
 }
 
 #[test]
+fn a_new_head_or_archived_branch_cannot_authorize_an_old_skill_operation() {
+    let (_sandbox, db, id) = fixture();
+    db.execute(
+        "UPDATE repositories SET source_type='github', remote_sha='first', verified_sha='first'",
+        [],
+    )
+    .unwrap();
+    let skill = crate::load_skill_record(&db, &id).unwrap().unwrap();
+    let load = || {
+        crate::load_repository(&db, &skill.repo_id)
+            .unwrap()
+            .unwrap()
+    };
+    let matches = |repo: &crate::RepoRecord| {
+        skill_sources::matches_conflict_source(&db, &skill, repo).unwrap()
+    };
+    let before = load();
+    assert!(matches(&before));
+    db.execute("UPDATE repositories SET remote_sha='next'", [])
+        .unwrap();
+    assert!(!matches(&before));
+    assert!(!matches(&load()));
+    db.execute("UPDATE repositories SET verified_sha='next'", [])
+        .unwrap();
+    let scanned = load();
+    assert!(matches(&scanned));
+    assert!(!matches(&before));
+    db.execute("UPDATE repositories SET check_status='archived'", [])
+        .unwrap();
+    assert!(!matches(&scanned));
+    assert!(!matches(&load()));
+    assert!(crate::skill_fetch::check_binding(&db, &scanned, scanned.account_epoch).is_err());
+    let error = crate::skill_fetch::require_active(&load(), false).unwrap_err();
+    assert_eq!(error.code, "repository_archived");
+    assert!(error.message.contains("归档"));
+    let error = crate::skill_fetch::require_active(&load(), true).unwrap_err();
+    assert!(error.message.contains("archived"));
+}
+
+#[test]
 fn conflict_review_rejects_rebound_repositories_and_redirected_local_files() {
     let (sandbox, db, id) = fixture();
     let home = sandbox.path().canonicalize().unwrap();

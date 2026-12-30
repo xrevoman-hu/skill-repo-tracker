@@ -3,6 +3,19 @@ use std::{sync::mpsc, time::Duration};
 use crate::temp_artifacts::FilesystemMutationLock;
 use rusqlite::{params, Connection};
 
+const CREATED_AT: &str = "2026-01-01T00:00:00Z";
+
+fn backup_update(path: &std::path::Path, sha: &str) -> super::SuccessfulBackupUpdate {
+    super::SuccessfulBackupUpdate {
+        repo_id: "repo-1".into(),
+        expected_remote_sha: "old-sha".into(),
+        expected_created_at: CREATED_AT.into(),
+        expected_account_epoch: 0,
+        sha: sha.into(),
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
 fn initialize_backup_database(connection: &Connection) {
     crate::migrate(connection).unwrap();
     connection
@@ -13,7 +26,7 @@ fn initialize_backup_database(connection: &Connection) {
                  VALUES ('repo-1', 'Fictional Repository', 'example', 'fictional', 'main',
                          'generic repo', 'old-sha', 'success',
                          'https://github.com/example/fictional', 'main', ?1, ?1)",
-            params![crate::utc_now()],
+            params![CREATED_AT],
         )
         .unwrap();
 }
@@ -347,12 +360,7 @@ fn database_late_failure_rolls_back_every_backup_row_and_removes_new_directory()
         mode: "all".into(),
         repo_ids: None,
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "new-sha".into(),
-        path: backup_path.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&backup_path, "new-sha")];
     let manifest = serde_json::json!({"version":"1.0.0","items":[{"repo_id":"repo-1"}]});
     let log = vec!["download fictional.zip".to_string()];
     let directory_path = directory.path().to_path_buf();
@@ -506,12 +514,7 @@ fn successful_finalization_disarms_cleanup_and_keeps_complete_backup() {
         mode: "all".into(),
         repo_ids: None,
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "new-sha".into(),
-        path: backup_path.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&backup_path, "new-sha")];
     let manifest = serde_json::json!({"version":"1.0.0","items":[{"repo_id":"repo-1"}]});
     let log = vec!["download fictional.zip".to_string()];
     let mut connection = backup_database();
@@ -563,12 +566,7 @@ fn mixed_backup_result_is_recorded_as_partial_success() {
         mode: "selected".into(),
         repo_ids: Some(vec!["repo-1".into(), "repo-failed".into()]),
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "new-sha".into(),
-        path: backup_path.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&backup_path, "new-sha")];
     let manifest = serde_json::json!({"version":"1.0.0","items":[{"repo_id":"repo-1"}]});
     let log = vec![
         "repo-1 succeeded".to_string(),
@@ -618,12 +616,7 @@ fn repository_deleted_during_download_cannot_commit_a_ghost_backup() {
         mode: "all".into(),
         repo_ids: None,
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "new-sha".into(),
-        path: backup_path.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&backup_path, "new-sha")];
     let manifest = serde_json::json!({"version":"1.0.0","items":[{"repo_id":"repo-1"}]});
     let log = vec!["download fictional.zip".to_string()];
 
@@ -678,12 +671,7 @@ fn repository_remote_sha_change_during_download_rejects_stale_finalization() {
         mode: "all".into(),
         repo_ids: None,
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "downloaded-sha".into(),
-        path: backup_path.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&backup_path, "downloaded-sha")];
     let manifest = serde_json::json!({"version":"1.0.0","items":[{"repo_id":"repo-1"}]});
     let log = vec!["download fictional.zip".to_string()];
 
@@ -857,12 +845,7 @@ fn manifest_and_task_log_failures_leave_db_unchanged_and_remove_new_directory() 
             mode: "all".into(),
             repo_ids: None,
         };
-        let successful = [super::SuccessfulBackupUpdate {
-            repo_id: "repo-1".into(),
-            expected_remote_sha: "old-sha".into(),
-            sha: "new-sha".into(),
-            path: backup_path.to_string_lossy().into_owned(),
-        }];
+        let successful = [backup_update(&backup_path, "new-sha")];
         let manifest = serde_json::json!({"version":"1.0.0","items":[]});
         let log = vec!["fictional backup".to_string()];
         let mut connection = backup_database();
@@ -930,12 +913,7 @@ fn commit_failure_rolls_back_all_rows_and_cleans_files() {
         mode: "all".into(),
         repo_ids: None,
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "new-sha".into(),
-        path: backup_path.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&backup_path, "new-sha")];
     let manifest = serde_json::json!({"version":"1.0.0","items":[]});
     let log = vec!["fictional backup".to_string()];
 
@@ -985,30 +963,42 @@ fn commit_failure_rolls_back_all_rows_and_cleans_files() {
 
 #[test]
 fn disabling_after_staging_rolls_back_the_batch_and_preserves_previous_backup() {
+    assert_staged_backup_rejected("UPDATE repositories SET backup_enabled = 0", false);
+}
+
+#[test]
+fn changed_tracking_or_failed_check_rejects_a_staged_backup() {
+    for update in [
+        "UPDATE repositories SET check_status = 'failed'",
+        "UPDATE repositories SET check_status = 'archived'",
+        "UPDATE repositories SET github_account_id = 'other-account'",
+        "UPDATE repositories SET created_at = 'replacement-row'",
+    ] {
+        assert_staged_backup_rejected(update, true);
+    }
+}
+
+fn assert_staged_backup_rejected(update: &str, expected_enabled: bool) {
     let root = tempfile::tempdir().unwrap();
     let old_path = root.path().join("previous.zip");
     std::fs::write(&old_path, b"previous backup").unwrap();
     let mut connection = backup_database();
     connection
         .execute(
-            "UPDATE repositories SET last_backup_sha = 'previous-sha', backup_path = ?1,
-         backup_enabled = 0 WHERE id = 'repo-1'",
+            "UPDATE repositories SET last_backup_sha = 'previous-sha', backup_path = ?1
+             WHERE id = 'repo-1'",
             params![old_path.to_string_lossy()],
         )
         .unwrap();
     let mut directory = super::create_backup_directory(root.path()).unwrap();
     let new_directory_path = directory.path().to_path_buf();
     let new_zip = directory.write_zip("new.zip", b"new backup").unwrap();
+    connection.execute(update, []).unwrap();
     let request = crate::BackupRepositoriesRequest {
         mode: "selected".into(),
         repo_ids: Some(vec!["repo-1".into()]),
     };
-    let successful = [super::SuccessfulBackupUpdate {
-        repo_id: "repo-1".into(),
-        expected_remote_sha: "old-sha".into(),
-        sha: "new-sha".into(),
-        path: new_zip.to_string_lossy().into_owned(),
-    }];
+    let successful = [backup_update(&new_zip, "new-sha")];
     let manifest = serde_json::json!({ "version": "1.0.0", "items": [] });
     let error = super::finalize_backup(
         &mut connection,
@@ -1030,7 +1020,7 @@ fn disabling_after_staging_rolls_back_the_batch_and_preserves_previous_backup() 
         "SELECT backup_enabled, last_backup_sha, backup_path FROM repositories WHERE id = 'repo-1'",
         [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).unwrap();
-    assert!(!enabled);
+    assert_eq!(enabled, expected_enabled);
     assert_eq!(sha, "previous-sha");
     assert_eq!(path, old_path.to_string_lossy());
     for table in ["backup_jobs", "backup_manifests"] {

@@ -440,7 +440,7 @@
       "layer": "frontend-feature-view",
       "ownerRule": "docs/rules/sync-filesystem.md",
       "decisions": ["docs/adr/0007-staged-modularization.md"],
-      "paths": ["src/RepositoryBackupControls.tsx"]
+      "paths": ["src/RepositoryBackupControls.tsx", "src/RepositoryCheckControls.tsx"]
     },
     {
       "id": "frontend-external-navigation",
@@ -532,6 +532,14 @@
         "src-tauri/src/github_auth.rs",
         "src-tauri/src/github_response.rs"
       ]
+    },
+    {
+      "id": "rust-repository-checks",
+      "runtime": "rust",
+      "layer": "rust-domain",
+      "ownerRule": "docs/rules/scheduling.md",
+      "decisions": ["docs/adr/0021-remote-checks.md"],
+      "paths": ["src-tauri/src/repository_checks.rs"]
     },
     {
       "id": "rust-backup-domain",

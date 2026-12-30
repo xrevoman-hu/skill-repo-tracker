@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createTaskCoordinator } from "./taskCoordinator";
-import { createWorkspaceController, type WorkspaceController } from "./workspaceController";
+import { activeCatalog, createWorkspaceController, type WorkspaceController } from "./workspaceController";
+import { initialGithubRepositories, initialRepos } from "./demoFixtures";
 import type { AppService, WorkspaceSnapshot } from "./appService";
 
 type WorkspaceService = Pick<AppService, "checkRepositories" | "backupRepositories" | "retryTask" | "refreshWorkspace">
@@ -21,6 +22,16 @@ function deferred<T>() {
 }
 
 describe("workspace controller", () => {
+  it("updates only archived catalog IDs and never offers the historical row for removal", () => {
+    const old = { ...initialRepos[0], ref: "master", checkStatus: "archived" };
+    const entry = { ...initialGithubRepositories[0], fullName: old.name.toUpperCase(), trackedRepoId: old.id };
+    const rows = [old, { ...old, id: "new", ref: "main", checkStatus: "success" }];
+    const other = { ...entry, trackedRepoId: "other" };
+    expect(activeCatalog([entry, other], rows)).toEqual([{ ...entry, trackedRepoId: "new" }, other]);
+    expect(activeCatalog([entry], [old])[0].trackedRepoId).toBeFalsy();
+    expect(activeCatalog([entry], initialRepos)).toEqual([entry]);
+  });
+
   it("feeds each scheduled run the result published by the previous run", async () => {
     const seen: number[] = [];
     const checkRepositories = vi.fn(async (current: WorkspaceSnapshot) => {

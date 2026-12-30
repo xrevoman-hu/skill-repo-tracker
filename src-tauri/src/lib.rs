@@ -49,6 +49,7 @@ mod prompt_search;
 mod prompt_zip;
 mod prompts;
 mod repository_backups;
+mod repository_checks;
 mod settings_directories;
 mod settings_snapshot;
 mod skill_conversion;
@@ -389,6 +390,12 @@ pub struct UiRepository {
     backup_status: String,
     #[serde(default = "repository_backups::default_backup_enabled")]
     backup_enabled: bool,
+    #[serde(default)]
+    check_error: Option<String>,
+    #[serde(default)]
+    suggested_ref: Option<String>,
+    #[serde(default)]
+    scan_pending: bool,
     check_status: String,
     url: String,
     branch: String,
@@ -904,7 +911,7 @@ pub struct MigrationUserNote {
 #[serde(rename_all = "camelCase")]
 pub struct AddRepositoryRequest {
     url: String,
-    #[serde(default = "default_ref")]
+    #[serde(default)]
     ref_name: String,
     #[serde(skip_serializing)]
     note: Option<String>,
@@ -1236,6 +1243,9 @@ struct RepoRecord {
     last_checked: Option<String>,
     backup_status: String,
     backup_enabled: bool,
+    error: Option<String>,
+    verified_sha: Option<String>,
+    account_epoch: i64,
     check_status: String,
     url: String,
     branch: String,
@@ -1296,10 +1306,6 @@ struct SyncReport {
     failure_count: usize,
     skipped_count: usize,
     log: Vec<String>,
-}
-
-fn default_ref() -> String {
-    "main".to_string()
 }
 
 fn migrate(conn: &Connection) -> Result<(), AppError> {
@@ -2452,6 +2458,9 @@ fn repo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepoRecord> {
         last_checked: row.get("last_checked")?,
         backup_status: row.get("backup_status")?,
         backup_enabled: row.get("backup_enabled")?,
+        error: row.get("error")?,
+        verified_sha: row.get("verified_sha")?,
+        account_epoch: row.get("account_epoch")?,
         check_status: row.get("check_status")?,
         url: row.get("url")?,
         branch: row.get("branch")?,
@@ -2498,6 +2507,7 @@ fn load_repository(conn: &Connection, id: &str) -> Result<Option<RepoRecord>, Ap
 
 fn should_check_remote_repo(repo: &RepoRecord, selected_ids: Option<&Vec<String>>) -> bool {
     repo.source_type == "github"
+        && repo.check_status != "archived"
         && selected_ids
             .map(|ids| ids.contains(&repo.id))
             .unwrap_or(true)
@@ -2553,7 +2563,13 @@ fn recognized_plugins(conn: &Connection, repo_id: &str) -> Result<Vec<Recognized
 
 fn ui_repository(conn: &Connection, repo: RepoRecord) -> Result<UiRepository, AppError> {
     let note = load_user_note(conn, "repository", &repository_note_key_for_record(&repo))?;
+    let (check_error, suggested_ref) = repository_checks::diagnostic(&repo);
     Ok(UiRepository {
+        check_error,
+        suggested_ref,
+        scan_pending: repo.source_type == "github"
+            && repo.check_status != "archived"
+            && repo.verified_sha.as_deref() != Some(repo.remote_sha.as_str()),
         id: repo.id.clone(),
         name: display_local_library_name(repo.name),
         repo_type: repo.repo_type,
@@ -2592,7 +2608,9 @@ fn load_ui_skills(conn: &Connection) -> Result<Vec<UiSkill>, AppError> {
     let default_sync_targets = sync_targets_from_db(conn)?;
     let mut stmt = conn.prepare(
         "SELECT id, repo_id, name, description, repo_name, path, ref_name, local_version,
-                remote_version, status, installed, created_at, updated_at, source_type, local_path,
+                remote_version, CASE WHEN EXISTS (
+                    SELECT 1 FROM repositories r WHERE r.id=s.repo_id AND r.check_status='archived'
+                ) THEN 'source-unavailable' ELSE status END, installed, created_at, updated_at, source_type, local_path,
                 install_path, deleted_at, deleted_path, sync_targets_mode, sync_targets, search_text,
                 remote_hash, handled_remote_sha, handled_remote_hash
          FROM skills s
@@ -3243,7 +3261,7 @@ fn load_ui_github_repositories(
                 c.starred_at, c.pushed_at, c.github_updated_at, c.last_refreshed, c.permissions,
                 c.readme_search_text,
                 (SELECT r.id FROM repositories r
-                 WHERE r.source_type = 'github'
+                 WHERE r.source_type = 'github' AND r.check_status <> 'archived'
                    AND lower(r.owner) = lower(c.owner)
                    AND lower(r.repo) = lower(c.repo)
                  ORDER BY r.updated_at DESC
@@ -3782,6 +3800,16 @@ fn save_repository_with_account(
     readme_search_text: &str,
 ) -> Result<String, AppError> {
     let id = repo_id(&remote.owner, &remote.repo, &remote.resolved_ref);
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM repositories WHERE id=?1 AND check_status='archived')",
+        [&id],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Err(AppError::new(
+            "repository_archived",
+            "该分支已保留为历史记录，不能覆盖。",
+        ));
+    }
     let now = utc_now();
     let repo_type = if scans.is_empty() {
         "generic repo"
@@ -3819,6 +3847,7 @@ fn save_repository_with_account(
           last_checked = excluded.last_checked,
           backup_status = CASE
             WHEN repositories.last_backup_sha = excluded.remote_sha THEN 'backed-up-latest'
+            WHEN repositories.last_backup_sha IS NULL OR repositories.last_backup_sha='' THEN 'never-backed-up'
             ELSE 'updated-not-backed-up'
           END,
           check_status = 'success',
@@ -4054,27 +4083,6 @@ fn save_local_repository_with_plugins(
     )?;
     sync_plugins(conn, &id, &name, &local_sha, scans, plugins)?;
     Ok(id)
-}
-
-fn mark_repo_check_failed(conn: &Connection, id: &str, error: &AppError) -> Result<(), AppError> {
-    conn.execute(
-        "UPDATE repositories
-         SET check_status = 'failed',
-             backup_status = 'check-failed',
-             error = ?2,
-             last_checked = ?3,
-             updated_at = ?3
-         WHERE id = ?1",
-        params![
-            id,
-            match &error.details {
-                Some(details) => format!("{} [{}]: {}", error.message, error.code, details),
-                None => format!("{} [{}]", error.message, error.code),
-            },
-            utc_now()
-        ],
-    )?;
-    Ok(())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -5236,10 +5244,12 @@ async fn get_skill_detail(
         let result = db.query_row(
             "SELECT s.id, s.name, s.description, s.repo_name, s.path, s.ref_name,
                     s.local_version, s.remote_version,
-                    CASE WHEN s.deleted_at IS NOT NULL THEN 'deleted' ELSE s.status END AS status,
+                    CASE WHEN s.deleted_at IS NOT NULL THEN 'deleted'
+                         WHEN r.check_status='archived' THEN 'source-unavailable' ELSE s.status END AS status,
                     s.source_type, s.local_path, s.install_path, s.deleted_path,
                     s.sync_targets_mode, s.sync_targets,
-                    r.owner, r.repo, r.ref_name, r.github_account_id
+                    r.owner, r.repo, CASE WHEN r.check_status='archived' THEN r.verified_sha
+                                          ELSE r.ref_name END, r.github_account_id
              FROM skills s
              LEFT JOIN repositories r ON r.id = s.repo_id
              WHERE s.id = ?1",
@@ -5404,7 +5414,11 @@ async fn get_repository_readme(
         GithubContentRequest {
             owner: &repo_record.owner,
             repo: &repo_record.repo,
-            ref_name: &repo_record.ref_name,
+            ref_name: if repo_record.check_status == "archived" {
+                &repo_record.remote_sha
+            } else {
+                &repo_record.ref_name
+            },
             path: None,
             readme: true,
             auth: auth.label(),
@@ -5805,6 +5819,7 @@ async fn add_repository(
             auth.account_id.as_deref(),
             &readme_search_text,
         )?;
+        repository_checks::set_tracking(&tx, &remote, &request.ref_name)?;
         // Tracking can seed a shared note, never clear or replace one from GitHub.
         let note = request.note.as_deref().unwrap_or_default();
         if !note.trim().is_empty() {
@@ -5854,120 +5869,38 @@ async fn check_repositories(
             skipped += 1;
             continue;
         }
-        let epoch =
-            match skill_fetch::binding_epoch(&state.db.lock().expect("db mutex poisoned"), &repo) {
-                Ok(epoch) => epoch,
-                Err(error) => {
-                    log.push(format_error_for_log(&repo.name, &error));
-                    failed += 1;
-                    continue;
-                }
-            };
-        let auth = state.github_auth_for_repo(&repo);
-        if let Err(error) = auth.usable() {
-            let db = state.db.lock().expect("db mutex poisoned");
-            let _ = mark_repo_check_failed(&db, &repo.id, &error);
-            log.push(format_error_for_log(&repo.name, &error));
-            failed += 1;
-            continue;
-        }
-        match fetch_remote_info(
-            state.adapters.github.as_ref(),
-            &repo.owner,
-            &repo.repo,
-            &repo.ref_name,
-            auth.token(),
-            auth.label(),
-        )
-        .await
-        {
-            Ok(remote) => {
-                let zip = match download_zip(
-                    state.adapters.github.as_ref(),
-                    &remote.owner,
-                    &remote.repo,
-                    &remote.sha,
-                    auth.token(),
-                    auth.label(),
-                )
-                .await
-                {
-                    Ok(zip) => zip,
-                    Err(error) => {
-                        let db = state.db.lock().expect("db mutex poisoned");
-                        let _ = mark_repo_check_failed(&db, &repo.id, &error);
-                        log.push(format_error_for_log(&repo.name, &error));
-                        if is_global_github_rejection(&error) {
-                            log.push(format!(
-                                "stop remaining GitHub checks: {} [{}]",
-                                error.message, error.code
-                            ));
-                            global_github_error = Some(error.clone());
-                        }
-                        failed += 1;
-                        continue;
-                    }
-                };
-                let scans = match scan_skills_from_zip(&zip, &remote.full_name) {
-                    Ok(scans) => scans,
-                    Err(error) => {
-                        let db = state.db.lock().expect("db mutex poisoned");
-                        let _ = mark_repo_check_failed(&db, &repo.id, &error);
-                        log.push(format_error_for_log(&repo.name, &error));
-                        failed += 1;
-                        continue;
-                    }
-                };
-                let plugins = match scan_plugins_from_zip(&zip, &remote.full_name, &scans) {
-                    Ok(plugins) => plugins,
-                    Err(error) => {
-                        let db = state.db.lock().expect("db mutex poisoned");
-                        let _ = mark_repo_check_failed(&db, &repo.id, &error);
-                        log.push(format_error_for_log(&repo.name, &error));
-                        failed += 1;
-                        continue;
-                    }
-                };
-                let readme_search_text = readme_search_from_zip(&zip);
-                let db = state.db.lock().expect("db mutex poisoned");
-                if let Err(error) = skill_fetch::check_binding(&db, &repo, epoch) {
-                    log.push(format_error_for_log(&repo.name, &error));
-                    failed += 1;
-                    continue;
-                }
-                if repo_id(&remote.owner, &remote.repo, &remote.resolved_ref) != repo.id {
-                    log.push(format!("{}: repository identity changed", repo.name));
-                    failed += 1;
-                    continue;
-                }
-                if let Err(error) = save_repository_with_plugins(
-                    &db,
-                    &remote,
-                    &scans,
-                    &plugins,
-                    auth.account_id.as_deref(),
-                    &readme_search_text,
-                ) {
-                    log.push(format_error_for_log(&repo.name, &error));
-                    failed += 1;
+        match repository_checks::check_head(&state, &repo).await {
+            Ok((remote, current)) => {
+                let tracked = if current.id == repo.id {
+                    repo.ref_name
                 } else {
-                    log.push(format!(
-                        "{} remote_head_sha {}",
-                        remote.full_name, remote.sha
-                    ));
-                    success += 1;
-                }
+                    format!("{} → {}", repo.ref_name, current.ref_name)
+                };
+                log.push(format!(
+                    "{} remote_head_sha {} (ref: {})",
+                    remote.full_name, remote.sha, tracked
+                ));
+                success += 1;
+            }
+            Err(error) if error.code == "repository_changed" => {
+                log.push(format!(
+                    "{} skipped: {} (ref: {})",
+                    repo.name, error.message, repo.ref_name
+                ));
+                skipped += 1;
             }
             Err(error) => {
-                let db = state.db.lock().expect("db mutex poisoned");
-                let _ = mark_repo_check_failed(&db, &repo.id, &error);
-                log.push(format_error_for_log(&repo.name, &error));
+                log.push(format!(
+                    "{} (ref: {})",
+                    format_error_for_log(&repo.name, &error),
+                    repo.ref_name
+                ));
                 if is_global_github_rejection(&error) {
                     log.push(format!(
                         "stop remaining GitHub checks: {} [{}]",
                         error.message, error.code
                     ));
-                    global_github_error = Some(error.clone());
+                    global_github_error = Some(error);
                 }
                 failed += 1;
             }
@@ -6606,6 +6539,18 @@ fn get_or_create_skill_update_conflict(
     }
     let repo = load_repository(conn, &skill.repo_id)?
         .ok_or_else(|| AppError::new("github_not_found", "来源仓库不存在。"))?;
+    if repo.check_status == "archived" {
+        return Err(AppError::new(
+            "repository_archived",
+            "该分支已归档，请选择新的技能来源。",
+        ));
+    }
+    if repo.source_type == "github" && repo.verified_sha.as_deref() != Some(&repo.remote_sha) {
+        return Err(AppError::new(
+            "skill_conflict_source_refresh_required",
+            "请先扫描来源仓库内容，再处理技能更新冲突。",
+        ));
+    }
     if let Some(latest) = load_latest_skill_update_conflict(conn, skill_id_value)? {
         let source_target_not_refreshed = latest.status == "stale"
             && latest.remote_sha == repo.remote_sha
@@ -6613,7 +6558,7 @@ fn get_or_create_skill_update_conflict(
         if source_target_not_refreshed {
             return Err(AppError::new(
                 "skill_conflict_source_refresh_required",
-                "远端目标尚未刷新，请先重新检测来源仓库，再处理 Skill 更新冲突。",
+                "远端目标尚未刷新，请先扫描来源仓库内容，再处理技能更新冲突。",
             ));
         }
     }
@@ -8001,13 +7946,15 @@ fn merge_migration_package_rows(
     for repo in &package.repositories {
         if conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM repositories WHERE id=?1 AND
-              (owner<>?2 OR repo<>?3 OR ref_name<>?4 OR source_type<>?5))",
+              (owner<>?2 OR repo<>?3 OR ref_name<>?4 OR source_type<>?5
+              OR (check_status='archived')<>(?6='archived')))",
             params![
                 repo.id,
                 repo.owner,
                 repo.repo,
                 repo.ref_name,
-                repo.source_type
+                repo.source_type,
+                repo.check_status
             ],
             |row| row.get::<_, bool>(0),
         )? {
@@ -8021,9 +7968,10 @@ fn merge_migration_package_rows(
              (id, name, owner, repo, ref_name, repo_type, skills_count, remote_sha,
               last_backup_sha, last_checked, backup_status, check_status, url, branch,
               backup_path, snapshot_time, source_type, local_path, github_account_id,
-              canonical_name, error, readme_search_text, created_at, updated_at, backup_enabled)
+              canonical_name, error, readme_search_text, created_at, updated_at, backup_enabled, source_identity)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, COALESCE(?25, 1))
+                     ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, COALESCE(?25, 1),
+                     CASE WHEN ?17='github' THEN 'github:fixed' END)
              ON CONFLICT(id) DO UPDATE SET
               name = excluded.name,
               owner = excluded.owner,
@@ -9089,6 +9037,12 @@ async fn add_repository_from_github(
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<UiRepository>> {
     let auth = state.github_auth_for_account(&request.account_id, GithubAuthSource::RepoAccount);
+    if auth.account_id.as_deref() != Some(&request.account_id) {
+        return Ok(api_err(AppError::new(
+            "github_account_missing",
+            "GitHub 账号已变化，请重新选择。",
+        )));
+    }
     if let Err(error) = auth.usable() {
         return Ok(api_err(error));
     }
@@ -9139,6 +9093,12 @@ async fn add_repository_from_github(
     let db = state.db.lock().expect("db mutex poisoned");
     let result = (|| -> Result<Vec<UiRepository>, AppError> {
         let tx = db.unchecked_transaction()?;
+        if github_account_by_id(&tx, &request.account_id)?.is_none() {
+            return Err(AppError::new(
+                "github_account_missing",
+                "GitHub 账号已变化，请重新选择。",
+            ));
+        }
         save_repository_with_plugins(
             &tx,
             &remote,
@@ -9147,6 +9107,7 @@ async fn add_repository_from_github(
             Some(&request.account_id),
             &readme_search_text,
         )?;
+        repository_checks::set_tracking(&tx, &remote, request.ref_name.as_deref().unwrap_or(""))?;
         record_repository_scan(
             &tx,
             &remote,
@@ -9759,6 +9720,8 @@ pub fn run(start: agent::Start) {
             list_repositories,
             add_repository,
             check_repositories,
+            repository_checks::scan_repository_contents,
+            repository_checks::switch_repository_branch,
             repository_backups::backup_repositories,
             repository_backups::update_repository_backup_enabled,
             remove_repository,

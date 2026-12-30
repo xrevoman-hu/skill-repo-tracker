@@ -10,6 +10,7 @@ const STATUS_LABELS = {
     "backup-excluded": "无需备份",
     "local-only": "本地",
     "check-failed": "检测失败",
+    archived: "历史记录",
     "local-modified": "本地修改",
     "update-conflict": "待处理冲突",
     "source-unavailable": "来源不可用",
@@ -40,6 +41,7 @@ const STATUS_LABELS = {
     "backup-excluded": "no backup needed",
     "local-only": "local",
     "check-failed": "check failed",
+    archived: "archived",
     "local-modified": "local modified",
     "update-conflict": "update conflict",
     "source-unavailable": "source unavailable",
@@ -205,6 +207,39 @@ export function Modal({ title, children, footer, onClose, closeLabel = "Close" }
         <div className="modal-body" id={bodyId}>{children}</div>
         <footer className="modal-footer">{footer}</footer>
       </section>
+    </div>
+  );
+}
+
+type SectionProps = {
+  title: ReactNode;
+  children: ReactNode;
+};
+
+export function Section({ title, children }: SectionProps) {
+  return (
+    <section className="inspector-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+type DetailProps = {
+  label: ReactNode;
+  value: ReactNode;
+  mono?: boolean;
+};
+
+export function Detail({ label, value, mono }: DetailProps) {
+  return (
+    <div className="detail-row">
+      <span>{label}</span>
+      {typeof value === "string" ? (
+        <strong className={mono ? "mono" : ""}>{value}</strong>
+      ) : (
+        <strong>{value}</strong>
+      )}
     </div>
   );
 }

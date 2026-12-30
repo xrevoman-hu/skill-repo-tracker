@@ -7,27 +7,33 @@ import type {
   UiTask,
 } from "./api";
 
-type DemoRepositorySeed = Pick<UiRepository, "id" | "name" | "remoteSha" | "lastChecked" | "snapshotTime">
-  & Partial<UiRepository>;
-
-function demoRepository(seed: DemoRepositorySeed): UiRepository {
+function demoRepository(
+  id: string, slug: string, remoteSha: string, minute: number, snapshot: string | null,
+  seed: Partial<UiRepository> = {},
+): UiRepository {
+  const name = `example-org/${slug}`;
   const ref = seed.ref ?? "main";
   return {
-    ref,
-    branch: ref,
+    id, name, remoteSha, ref, branch: ref,
+    lastChecked: `Jun 14 09:${minute}`,
+    snapshotTime: snapshot ? `2026-06-${snapshot}` : "Never",
     backupEnabled: true,
     type: seed.skills ? "skill repo" : "generic repo",
     skills: 0,
     recognizedSkills: [],
-    lastBackupSha: seed.remoteSha,
-    backupStatus: seed.lastBackupSha ? "updated-not-backed-up" : "backed-up-latest",
+    lastBackupSha: snapshot ? remoteSha : "none",
+    backupStatus: !snapshot ? "never-backed-up" : seed.lastBackupSha ? "updated-not-backed-up" : "backed-up-latest",
     checkStatus: "success",
-    url: `https://github.com/${seed.name}`,
-    backupPath: `~/SkillRepoBackups/${seed.name}`,
+    url: `https://github.com/${name}`,
+    backupPath: `~/SkillRepoBackups/${name}`,
     sourceType: "github",
     ...seed,
   };
 }
+
+const unavailable = {
+  checkStatus: "failed", backupStatus: "check-failed", type: "unknown", backupPath: "Unavailable",
+};
 
 const contentPlugins: NonNullable<UiSkill["plugins"]> = [
   {
@@ -45,181 +51,82 @@ const contentPlugins: NonNullable<UiSkill["plugins"]> = [
 ];
 
 export const initialRepos: UiRepository[] = [
-  {
-    id: "content",
-    name: "example-org/content-skill-kit",
+  demoRepository("content", "content-skill-kit", "a1b2c3d", 32, "12 18:03", {
+    scanPending: true,
     skills: 3,
-    remoteSha: "a1b2c3d",
     lastBackupSha: "7f8e9ab",
-    lastChecked: "Jun 14 09:32",
-    snapshotTime: "2026-06-12 18:03",
     recognizedSkills: [
       { name: "content-skill-core", version: "v1.2.0" },
       { name: "content-skill-plugins", version: "v1.1.1" },
       { name: "content-skill-utils", version: "v0.9.3" },
     ],
     recognizedPlugins: contentPlugins.map(plugin => ({ ...plugin, skillCount: 1 })),
-  },
-  {
-    id: "cookbook",
-    name: "example-org/reference-cookbook",
-    remoteSha: "e4f5g6h",
-    lastChecked: "Jun 14 09:31",
-    snapshotTime: "2026-06-14 09:05",
-  },
-  {
-    id: "missing",
-    name: "example-org/missing-skill",
-    type: "unknown",
-    remoteSha: "unknown",
-    lastBackupSha: "none",
-    lastChecked: "Jun 14 09:30",
-    backupStatus: "check-failed",
-    checkStatus: "failed",
-    backupPath: "Unavailable",
-    snapshotTime: "Never",
-  },
-  {
-    id: "langchain",
-    name: "example-org/agent-framework",
+  }),
+  demoRepository("cookbook", "reference-cookbook", "e4f5g6h", 31, "14 09:05"),
+  demoRepository("missing", "missing-skill", "unknown", 30, null, {
+    ...unavailable,
+    ref: "master",
+    branch: "main",
+    checkError: "找不到跟踪分支 master。GitHub 默认分支为 main。",
+    suggestedRef: "main",
+  }),
+  demoRepository("langchain", "agent-framework", "5aa7bb1", 28, "10 12:22", {
     skills: 5,
-    remoteSha: "5aa7bb1",
     lastBackupSha: "1122abc",
-    lastChecked: "Jun 14 09:28",
-    snapshotTime: "2026-06-10 12:22",
     recognizedSkills: [
       { name: "prompt-tooling", version: "v0.8.2" },
       { name: "agent-recipes", version: "v0.4.0" },
     ],
-  },
-  {
-    id: "vscode",
-    name: "example-org/editor-core",
-    remoteSha: "0f1e2d3",
-    lastChecked: "Jun 14 09:27",
-    snapshotTime: "2026-06-14 08:11",
-  },
-  {
-    id: "spec",
-    name: "example-org/spec-writer-skill",
+  }),
+  demoRepository("vscode", "editor-core", "0f1e2d3", 27, "14 08:11"),
+  demoRepository("spec", "spec-writer-skill", "08ff12a", 24, null, {
     skills: 1,
-    remoteSha: "08ff12a",
-    lastBackupSha: "none",
-    lastChecked: "Jun 14 09:24",
-    backupStatus: "never-backed-up",
-    snapshotTime: "Never",
     recognizedSkills: [{ name: "spec-writer-skill", version: "v0.2.1" }],
-  },
-  {
-    id: "linux",
-    name: "example-org/kernel-mirror",
+  }),
+  demoRepository("linux", "kernel-mirror", "9abc8de", 21, "14 07:30", {
     ref: "master",
-    remoteSha: "9abc8de",
-    lastChecked: "Jun 14 09:21",
-    snapshotTime: "2026-06-14 07:30",
-  },
-  {
-    id: "anthropic",
-    name: "example-org/research-cookbook",
-    remoteSha: "c0ffee1",
-    lastChecked: "Jun 14 09:20",
-    snapshotTime: "2026-06-13 16:44",
-  },
-  {
-    id: "flask",
-    name: "example-org/web-framework-skill",
+  }),
+  demoRepository("anthropic", "research-cookbook", "c0ffee1", 20, "13 16:44"),
+  demoRepository("flask", "web-framework-skill", "12ab34c", 19, "09 12:30", {
     skills: 1,
-    remoteSha: "12ab34c",
     lastBackupSha: "0a9b111",
-    lastChecked: "Jun 14 09:19",
-    snapshotTime: "2026-06-09 12:30",
     recognizedSkills: [{ name: "flask-helper", version: "v0.3.1" }],
-  },
-  {
-    id: "fastapi",
-    name: "example-org/api-framework-skills",
+  }),
+  demoRepository("fastapi", "api-framework-skills", "89de012", 18, "14 06:18", {
     skills: 2,
-    remoteSha: "89de012",
-    lastChecked: "Jun 14 09:18",
-    snapshotTime: "2026-06-14 06:18",
     recognizedSkills: [
       { name: "api-docs-skill", version: "v1.0.0" },
       { name: "routing-helper", version: "v0.4.5" },
     ],
-  },
-  {
-    id: "requests",
-    name: "example-org/http-client",
-    remoteSha: "345f678",
-    lastChecked: "Jun 14 09:17",
-    snapshotTime: "2026-06-13 19:10",
-  },
-  {
-    id: "django",
-    name: "example-org/cache-maintenance-skill",
+  }),
+  demoRepository("requests", "http-client", "345f678", 17, "13 19:10"),
+  demoRepository("django", "cache-maintenance-skill", "6b7c8d9", 16, "11 10:42", {
     skills: 1,
-    remoteSha: "6b7c8d9",
     lastBackupSha: "2255aee",
-    lastChecked: "Jun 14 09:16",
-    snapshotTime: "2026-06-11 10:42",
     recognizedSkills: [{ name: "redis-maintenance", version: "v0.1.8" }],
-  },
-  {
-    id: "postgresql",
-    name: "example-org/api-stack-skills",
+  }),
+  demoRepository("postgresql", "api-stack-skills", "abcd123", 15, "14 03:11", {
     skills: 4,
-    remoteSha: "abcd123",
-    lastChecked: "Jun 14 09:15",
-    snapshotTime: "2026-06-14 03:11",
     recognizedSkills: [{ name: "postgres-stack", version: "v0.7.2" }],
-  },
-  {
-    id: "hello",
-    name: "example-org/hello-world",
+  }),
+  demoRepository("hello", "hello-world", "1a2b3c4", 14, "10 21:00", {
     ref: "master",
-    remoteSha: "1a2b3c4",
-    lastChecked: "Jun 14 09:14",
-    snapshotTime: "2026-06-10 21:00",
-  },
-  {
-    id: "awesome",
-    name: "example-org/curated-list",
-    remoteSha: "7f8e9ab",
-    lastChecked: "Jun 14 09:13",
-    snapshotTime: "2026-06-13 14:02",
-  },
-  {
-    id: "local-example",
-    name: "example-org/local-skill-playground",
+  }),
+  demoRepository("awesome", "curated-list", "7f8e9ab", 13, "13 14:02"),
+  demoRepository("local-example", "local-skill-playground", "deaf999", 12, "07 11:58", {
     skills: 2,
-    remoteSha: "deaf999",
     lastBackupSha: "001abba",
-    lastChecked: "Jun 14 09:12",
-    snapshotTime: "2026-06-07 11:58",
     recognizedSkills: [{ name: "example-skill", version: "v0.1.0" }],
-  },
-  {
-    id: "archived-example",
-    name: "example-org/archived-skill-repo",
-    type: "unknown",
-    remoteSha: "unknown",
-    lastBackupSha: "none",
-    lastChecked: "Jun 14 09:11",
-    backupStatus: "check-failed",
-    checkStatus: "failed",
-    backupPath: "Unavailable",
-    snapshotTime: "Never",
-  },
-  {
-    id: "ml-notes",
-    name: "example-org/ml-notes-skill",
+  }),
+  demoRepository("archived-example", "archived-skill-repo", "unknown", 11, null, {
+    ...unavailable,
+    checkError: "仓库已更名或转移，未覆盖原记录。",
+  }),
+  demoRepository("ml-notes", "ml-notes-skill", "b16b00b", 10, "14 05:46", {
     skills: 3,
-    remoteSha: "b16b00b",
-    lastChecked: "Jun 14 09:10",
-    snapshotTime: "2026-06-14 05:46",
     recognizedSkills: [{ name: "ml-notes-reader", version: "v2.0.0" }],
-  },
-].map(demoRepository);
+  }),
+];
 
 export const initialSkills: UiSkill[] = [
   {
@@ -287,7 +194,7 @@ export const initialSkills: UiSkill[] = [
     description: "Source repository cannot be reached.",
     repo: "example-org/missing-skill",
     path: "skills/missing",
-    ref: "main",
+    ref: "master",
     localVersion: "2bba019",
     remoteVersion: "unknown",
     status: "source-unavailable",
@@ -325,6 +232,8 @@ export const initialPlugins: UiPlugin[] = contentPlugins.map(plugin => ({
   ],
 }));
 
+export const demoCheckLog = ["refresh all remote refs", "preserve failed repository SHA", "recalculate backup states"];
+
 export const initialTasks: UiTask[] = [
   {
     id: "backup-213012",
@@ -335,27 +244,23 @@ export const initialTasks: UiTask[] = [
     summary: "7 success, 1 failed, 4 queued",
     retryable: false,
     log: [
-      "refresh remote state for 17 repositories",
+      "refresh remote state before backup",
       "skip example-org/missing-skill because check failed",
       "download example-org__content-skill-kit__main__a1b2c3d.zip",
       "compute sha256: 19a6...4de1",
       "write manifest.json",
-      "update last_backup_sha for successful items",
+      "update last_backup_sha for successful repositories",
     ],
   },
   {
     id: "check-0932",
     kind: "Check remote state",
     target: "All repositories",
-    progress: "17 / 17",
-    status: "success",
-    summary: "15 success, 2 failed",
+    progress: "18 / 18",
+    status: "partial-success",
+    summary: "16 success, 2 failed",
     retryable: false,
-    log: [
-      "resolve default refs",
-      "record remote_head_sha for public repositories",
-      "keep previous SHA for failed repositories",
-    ],
+    log: demoCheckLog,
   },
   {
     id: "skill-0831",
@@ -395,51 +300,31 @@ export const initialGithubAccounts: GitHubAccount[] = [
   },
 ];
 
-export const initialGithubRepositories: GitHubRepository[] = [
+const exampleCatalog = [
   {
-    accountId: "github:demo",
-    accountLogin: "demo-user",
-    owner: "example-org",
     repo: "private-skill-kit",
-    fullName: "example-org/private-skill-kit",
-    htmlUrl: "https://github.com/example-org/private-skill-kit",
     description: "Private Skill source repository with installable workflows.",
-    visibility: "private",
-    private: true,
-    fork: false,
-    archived: false,
-    defaultBranch: "main",
-    language: "TypeScript",
-    stargazersCount: 12,
-    starred: true,
-    trackedRepoId: null,
-    pushedAt: "2026-06-29 18:00",
-    updatedAt: "2026-06-29 18:00",
-    lastRefreshed: "2026-06-30 10:00",
-    permissions: "pull, push",
-    note: "",
+    private: true, language: "TypeScript", stargazersCount: 12,
+    trackedRepoId: null, pushedAt: "2026-06-29 18:00", permissions: "pull, push",
   },
   {
-    accountId: "github:demo",
-    accountLogin: "demo-user",
-    owner: "example-org",
     repo: "reference-cookbook",
-    fullName: "example-org/reference-cookbook",
-    htmlUrl: "https://github.com/example-org/reference-cookbook",
     description: "Fictional examples and guides for local demo workflows.",
-    visibility: "public",
-    private: false,
-    fork: false,
-    archived: false,
-    defaultBranch: "main",
-    language: "MDX",
-    stargazersCount: 72000,
-    starred: true,
-    trackedRepoId: "cookbook",
-    pushedAt: "2026-06-28 11:00",
-    updatedAt: "2026-06-28 11:00",
-    lastRefreshed: "2026-06-30 10:00",
-    permissions: "pull",
-    note: "",
+    private: false, language: "MDX", stargazersCount: 72000,
+    trackedRepoId: "cookbook", pushedAt: "2026-06-28 11:00", permissions: "pull",
   },
 ];
+
+export const initialGithubRepositories: GitHubRepository[] = exampleCatalog.map(item => {
+  const owner = "example-org";
+  const fullName = `${owner}/${item.repo}`;
+  return {
+    ...item, owner, fullName,
+    accountId: initialGithubAccounts[0].id,
+    accountLogin: initialGithubAccounts[0].login,
+    htmlUrl: `https://github.com/${fullName}`,
+    visibility: item.private ? "private" : "public",
+    fork: false, archived: false, defaultBranch: "main", starred: true,
+    updatedAt: item.pushedAt, lastRefreshed: initialGithubAccounts[0].lastVerified, note: "",
+  };
+});

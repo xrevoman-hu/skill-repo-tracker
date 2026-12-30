@@ -505,6 +505,8 @@ impl Drop for BackupDirectory {
 pub(super) struct SuccessfulBackupUpdate {
     pub(super) repo_id: String,
     pub(super) expected_remote_sha: String,
+    pub(super) expected_created_at: String,
+    pub(super) expected_account_epoch: i64,
     pub(super) sha: String,
     pub(super) path: String,
 }
@@ -516,6 +518,14 @@ pub(super) struct BackupFinalization<'a> {
     pub(super) failure_count: usize,
     pub(super) total_count: usize,
     pub(super) log: &'a [String],
+}
+
+pub(super) fn backup_target(request: &BackupRepositoriesRequest) -> &'static str {
+    match request.mode.as_str() {
+        "selected" => "Selected repositories",
+        "all" => "All repositories",
+        _ => "Updated repositories",
+    }
 }
 
 pub(super) fn finalize_backup(
@@ -563,6 +573,8 @@ fn finalize_backup_inner(
     let transaction = connection.transaction()?;
     let now = utc_now();
     for update in finalization.successful {
+        // Recheck eligibility and the original tracking instance atomically. Redirected
+        // repositories retain their own ID, even if multiple archives share a GitHub name.
         let changed = transaction.execute(
             "UPDATE repositories
              SET remote_sha = ?2,
@@ -572,14 +584,20 @@ fn finalize_backup_inner(
                  snapshot_time = ?4,
                  updated_at = ?4
              WHERE id = ?1
+               AND source_type = 'github'
                AND backup_enabled = 1
-               AND remote_sha IN (?2, ?5)",
+               AND check_status NOT IN ('failed', 'archived')
+               AND backup_status != 'check-failed'
+               AND remote_sha IN (?2, ?5)
+               AND created_at = ?6 AND account_epoch = ?7 AND binding_invalid = 0",
             params![
                 update.repo_id,
                 update.sha,
                 update.path,
                 now,
-                update.expected_remote_sha
+                update.expected_remote_sha,
+                update.expected_created_at,
+                update.expected_account_epoch
             ],
         )?;
         if changed != 1 {
@@ -617,7 +635,7 @@ fn finalize_backup_inner(
         TaskWrite {
             id: &job_id,
             kind: "Backup repositories",
-            target: "Updated repositories",
+            target: backup_target(finalization.request),
             progress: &progress,
             status,
             summary: &summary,

@@ -4,7 +4,7 @@
 
 本地管理 Skills、提示词和 GitHub 仓库。Local-first Skills, prompts, and GitHub repository management for macOS.
 
-**[v2.0.0 · Apple Silicon DMG](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v2.0.0/Skill.Repo.Tracker_2.0.0_aarch64.dmg)** · [SHA-256](RELEASE_NOTES.md#v200) · [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v2.0.0) · [升级指南与 Agent 提示词 / Upgrade guide and Agent prompt](docs/releases/v2.0.0.md)
+**[Apple Silicon DMG · 下载与 SHA-256 / Download and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [v2.1.0 说明 / Changes](docs/releases/v2.1.0.md) · [从 1.x 升级 / Upgrade from 1.x](docs/releases/v2.0.0.md)
 
 **从 1.x 升级**　如使用凭据库，先在应用内单独加密备份。退出应用和共用数据库的 MCP 服务，备份旧应用、数据库和技能目录。同机首次启动 2.0.0 会自动升级原库，无需导入或整理旧技能。回退到 1.5.0 时要同时恢复旧应用和升级前的数据库。
 
@@ -54,7 +54,11 @@ Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHu
 - 手动复制到不同工具目录后，更新和删除都容易乱。
 - 覆盖前没有备份，出了问题才发现没有可追溯记录。
 
-### v2.0.0 快速上手
+### v2.1.0 仓库检测
+
+从 GitHub 列表添加或留空 Ref 时，应用会在旧分支失效后跟随新默认分支，并记录切换前后的分支名。手动指定 Ref 可以固定分支。检测只获取远端版本，看到「待扫描」时，按需点「扫描内容」更新技能、插件和 README。备份单独下载源码包，旧分支快照保留。
+
+### 技能快速上手
 
 | 我想做什么 | 在「技能」页的操作 | 结果 |
 |---|---|---|
@@ -231,7 +235,11 @@ Skill Repo Tracker 备份的是当前 GitHub ref 的源码 ZIP 快照。这样�
 
 Skill Repo Tracker is a local-first macOS app for people who install, update, and publish AI Skills across multiple tools.
 
-### v2.0.0 quick start
+### Repository checks in v2.1.0
+
+Use the GitHub list or leave Ref blank to follow the default branch if the original disappears. Checks log both branch names. Enter a Ref to pin it. Checks read the remote revision only. Choose **Scan contents** to update the Skill, plugin and README index. Backups download the archive separately and retain historical snapshots.
+
+### Skills quick start
 
 | Goal | Steps in Skills | Result |
 |---|---|---|

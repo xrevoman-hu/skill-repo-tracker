@@ -6,7 +6,7 @@ use crate::{
     api_err, backups, download_zip, expand_tilde, fetch_remote_info, format_error_for_log,
     github_auth_configured, insert_failed_task, load_repositories, load_repository, path_string,
     settings_from_db, sha256_hex, ui_repository, utc_now, ApiResponse, AppError, AppState,
-    BackupRepositoriesRequest, CommandResult, UiRepository, UiTask,
+    BackupRepositoriesRequest, CommandResult, RepoRecord, UiRepository, UiTask,
 };
 
 pub(super) fn default_backup_enabled() -> bool {
@@ -27,7 +27,7 @@ pub(super) fn set_repository_backup_enabled(
     let transaction = conn.unchecked_transaction()?;
     let changed = transaction.execute(
         "UPDATE repositories SET backup_enabled = ?2, updated_at = ?3
-         WHERE id = ?1 AND source_type = 'github'",
+         WHERE id = ?1 AND source_type = 'github' AND check_status != 'archived'",
         params![request.repo_id, request.backup_enabled, utc_now()],
     )?;
     if changed != 1 {
@@ -55,10 +55,18 @@ pub(crate) fn update_repository_backup_enabled(
     }
 }
 
-fn backup_still_enabled(state: &AppState, repo_id: &str) -> Result<bool, AppError> {
+fn backup_eligible(repo: &RepoRecord) -> bool {
+    repo.source_type == "github"
+        && repo.backup_enabled
+        && !matches!(repo.check_status.as_str(), "failed" | "archived")
+        && repo.backup_status != "check-failed"
+}
+
+fn backup_still_eligible(state: &AppState, repo_id: &str) -> Result<bool, AppError> {
     let db = state.db.lock().expect("db mutex poisoned");
     Ok(load_repository(&db, repo_id)?
-        .is_some_and(|repo| repo.source_type == "github" && repo.backup_enabled))
+        .as_ref()
+        .is_some_and(backup_eligible))
 }
 
 #[tauri::command]
@@ -94,18 +102,15 @@ pub(super) async fn backup_repositories_inner(
         };
         let selected = repos
             .into_iter()
-            .filter(|repo| repo.source_type == "github" && repo.backup_enabled)
+            .filter(backup_eligible)
             .filter(|repo| match request.mode.as_str() {
                 "selected" => request
                     .repo_ids
                     .as_ref()
                     .map(|ids| ids.contains(&repo.id))
                     .unwrap_or(false),
-                "all" => repo.check_status != "failed",
-                _ => {
-                    repo.check_status != "failed"
-                        && repo.last_backup_sha.as_deref() != Some(repo.remote_sha.as_str())
-                }
+                "all" => true,
+                _ => repo.last_backup_sha.as_deref() != Some(repo.remote_sha.as_str()),
             })
             .collect::<Vec<_>>();
         (selected, settings)
@@ -129,10 +134,10 @@ pub(super) async fn backup_repositories_inner(
     let mut successful_repo_updates = Vec::new();
 
     for repo in &repos {
-        match backup_still_enabled(state, &repo.id) {
+        match backup_still_eligible(state, &repo.id) {
             Ok(true) => {}
             Ok(false) => {
-                log.push(format!("skip {}: backup disabled", repo.name));
+                log.push(format!("skip {}: no longer eligible for backup", repo.name));
                 continue;
             }
             Err(error) => return Ok(api_err(error)),
@@ -181,11 +186,11 @@ pub(super) async fn backup_repositories_inner(
             .await
             {
                 Ok(bytes) => {
-                    // The preference can change while a GitHub request is in flight.
-                    match backup_still_enabled(state, &repo.id) {
+                    // A concurrent check or branch switch may invalidate this download.
+                    match backup_still_eligible(state, &repo.id) {
                         Ok(true) => {}
                         Ok(false) => {
-                            log.push(format!("skip {}: backup disabled", repo.name));
+                            log.push(format!("skip {}: no longer eligible for backup", repo.name));
                             continue;
                         }
                         Err(error) => return Ok(api_err(error)),
@@ -214,6 +219,8 @@ pub(super) async fn backup_repositories_inner(
                             successful_repo_updates.push(backups::SuccessfulBackupUpdate {
                                 repo_id: repo.id.clone(),
                                 expected_remote_sha: repo.remote_sha.clone(),
+                                expected_created_at: repo.created_at.clone(),
+                                expected_account_epoch: epoch,
                                 sha: remote.sha,
                                 path: path_string(&final_path),
                             });
@@ -299,7 +306,7 @@ pub(super) async fn backup_repositories_inner(
                 &db,
                 "backup",
                 "Backup repositories",
-                "Updated repositories",
+                backups::backup_target(&request),
                 &error,
                 log,
             );

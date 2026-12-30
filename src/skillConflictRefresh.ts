@@ -4,7 +4,7 @@ const SOURCE_REFRESH_REQUIRED = "skill_conflict_source_refresh_required";
 
 export type SkillConflictRefreshDependencies = {
   getConflict: (skillId: string) => Promise<SkillUpdateConflict>;
-  checkRepositories: (repoIds: string[]) => Promise<UiRepository[]>;
+  scanRepositoryContents: (repoId: string) => Promise<UiRepository[]>;
   listRepositories: () => Promise<UiRepository[]>;
   listSkills: () => Promise<UiSkill[]>;
   listTasks: () => Promise<UiTask[]>;
@@ -51,7 +51,7 @@ export async function refreshStaleSkillConflict({
       conflict = await dependencies.getConflict(skillId);
     } catch (error: unknown) {
       if (commandErrorCode(error) !== SOURCE_REFRESH_REQUIRED) throw error;
-      await dependencies.checkRepositories([repoId]);
+      await dependencies.scanRepositoryContents(repoId);
       checkedSource = true;
       conflict = await dependencies.getConflict(skillId);
     }

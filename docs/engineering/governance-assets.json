@@ -119,6 +119,53 @@
   ],
   "assets": [
     {
+      "id": "adr-0021-remote-checks",
+      "kind": "decision",
+      "path": "docs/adr/0021-remote-checks.md",
+      "status": "active",
+      "checksum": "sha256:b8c651607abd93cd99c13130db8a70a211b1fdcc5ea49c775beafb2b1aaa87a8",
+      "principles": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        7
+      ],
+      "reviewOnChange": [
+        "src-tauri/src/repository_checks.rs",
+        "src-tauri/src/github_transport.rs",
+        "src-tauri/src/repository_backups.rs",
+        "src/RepositoryCheckControls.tsx",
+        "src/repositoryBackup.ts"
+      ],
+      "enforcement": {
+        "mode": "mixed",
+        "gates": [
+          "verify",
+          "ci"
+        ],
+        "evidence": [
+          {
+            "path": "src-tauri/src/lib_tests.rs",
+            "selector": "checking_remote_head_never_fetches_an_archive_or_replaces_the_skill_index"
+          },
+          {
+            "path": "src-tauri/src/lib_tests.rs",
+            "selector": "confirmed_default_branch_preserves_the_old_snapshot_and_uses_a_fresh_identity"
+          },
+          {
+            "path": "src-tauri/src/lib_tests.rs",
+            "selector": "checks_follow_only_default_tracking_and_keep_the_original_backup"
+          },
+          {
+            "path": "src-tauri/src/lib_tests.rs",
+            "selector": "legacy_catalog_tracking_needs_matching_local_evidence_and_unchanged_account"
+          }
+        ]
+      }
+    },
+    {
       "id": "adr-0020-skill-distribution",
       "kind": "decision",
       "path": "docs/adr/0020-skill-distribution.md",
@@ -1558,6 +1605,7 @@
         "src/App.tsx",
         "src-tauri/src/lib.rs",
         "src-tauri/src/repository_backups.rs",
+        "src-tauri/src/repository_checks.rs",
         "src-tauri/src/prompt_search.rs"
       ],
       "evidence": [

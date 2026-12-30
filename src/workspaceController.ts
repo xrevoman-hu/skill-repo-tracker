@@ -1,3 +1,4 @@
+import type { GitHubRepository, UiRepository } from "./api";
 import type {
   AppService,
   BackupRequest,
@@ -9,6 +10,9 @@ import type { CoordinatedTaskResult, TaskCoordinator } from "./taskCoordinator";
 export type WorkspaceController = {
   replaceSnapshot(snapshot: WorkspaceSnapshot): void;
   snapshot(): WorkspaceSnapshot;
+  runWorkspaceTask<T extends WorkspaceSnapshot>(
+    operation: (current: WorkspaceSnapshot) => Promise<T>,
+  ): Promise<CoordinatedTaskResult<T>>;
   checkRepositories(): Promise<CoordinatedTaskResult<WorkspaceSnapshot>>;
   backupRepositories(
     request: Omit<BackupRequest, keyof WorkspaceSnapshot>,
@@ -77,14 +81,11 @@ export function createWorkspaceController(options: {
     snapshot() {
       return current;
     },
+    runWorkspaceTask<T extends WorkspaceSnapshot>(operation: (current: WorkspaceSnapshot) => Promise<T>) {
+      return run(() => operation(current), publishSnapshot);
+    },
     checkRepositories() {
-      return run(
-        () => options.service.checkRepositories(current),
-        async (next) => {
-          current = next;
-          await options.publish(next);
-        },
-      );
+      return run(() => options.service.checkRepositories(current), publishSnapshot);
     },
     backupRepositories(request) {
       return run(
@@ -113,4 +114,41 @@ export function createWorkspaceController(options: {
       return options.coordinator.isBusy();
     },
   };
+}
+
+export function archivedIds(rows: UiRepository[]) {
+  return new Set(rows.filter(row => row.checkStatus === "archived").map(row => row.id));
+}
+
+// A cached GitHub catalog must not offer to untrack a branch that became history.
+export function activeCatalog(catalog: GitHubRepository[], rows: UiRepository[]) {
+  const archived = archivedIds(rows);
+  if (!archived.size) return catalog;
+  const defaults = new Map(rows.filter(row => row.sourceType === "github" && row.ref === row.branch && !archived.has(row.id))
+    .map(row => [row.name.toLowerCase(), row]));
+  return catalog.map(item => {
+    if (!item.trackedRepoId || !archived.has(item.trackedRepoId)) return item;
+    const next = defaults.get(item.fullName.toLowerCase());
+    return { ...item, trackedRepoId: next?.id, defaultBranch: next?.ref ?? item.defaultBranch };
+  });
+}
+
+// Verify the requested transition before publishing a success or changing the selected repository.
+export async function applyRepositoryAction(
+  service: Pick<AppService, "switchRepositoryBranch" | "scanRepositoryContents">,
+  current: WorkspaceSnapshot,
+  repo: UiRepository,
+  targetRef: string | undefined,
+  invalidResult: string,
+) {
+  const next = targetRef
+    ? await service.switchRepositoryBranch(repo.id, repo.ref, targetRef, current)
+    : await service.scanRepositoryContents(repo.id, current);
+  const source = next.repositories.find(item => item.id === repo.id);
+  const target = targetRef ? next.repositories.find(item =>
+    item.name.toLowerCase() === repo.name.toLowerCase() && item.ref === targetRef && item.id !== repo.id) : source;
+  if (!target || target.checkStatus !== "success" || (targetRef ? source?.checkStatus !== "archived" : target.scanPending)) {
+    throw new Error(target?.checkError || invalidResult);
+  }
+  return { ...next, targetId: target.id };
 }

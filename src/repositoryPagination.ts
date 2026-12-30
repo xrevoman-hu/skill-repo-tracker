@@ -57,10 +57,11 @@ export type RepositoryPage<T> = {
 type SelectableRepository = {
   id: string;
   sourceType?: string;
+  checkStatus?: string;
 };
 
 export function isRepositorySelectable(repository: SelectableRepository) {
-  return repository.sourceType === "github";
+  return repository.sourceType === "github" && repository.checkStatus !== "archived";
 }
 
 export function repositorySelectionState(

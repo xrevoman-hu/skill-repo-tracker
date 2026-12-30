@@ -1,6 +1,6 @@
 import type { UiRepository } from "./api";
 import { Button, Modal, Tag } from "./UiPrimitives";
-import { isRepositoryBackupEligible } from "./repositoryBackup";
+import { isRepositoryBackupEligible, repositoryCheckFailed } from "./repositoryBackup";
 
 type BackupModalProps = {
   targetRepos: UiRepository[];
@@ -23,9 +23,8 @@ export function RepositoryBackupModal({
   language,
   t,
 }: BackupModalProps) {
-  const eligibleRepos = targetRepos.filter(isRepositoryBackupEligible);
-  const backupableRepos = eligibleRepos.filter((repo) => repo.backupStatus !== "check-failed");
-  const skippedRepos = eligibleRepos.filter((repo) => repo.backupStatus === "check-failed");
+  const backupableRepos = targetRepos.filter(isRepositoryBackupEligible);
+  const skippedRepos = targetRepos.filter(repositoryCheckFailed);
   const neverBackedCount = backupableRepos.filter((repo) => repo.backupStatus === "never-backed-up").length;
   const updatedCount = backupableRepos.filter((repo) => repo.backupStatus === "updated-not-backed-up").length;
   return (
@@ -73,15 +72,15 @@ export function RepositoryBackupModal({
       </div>
       <div className="result-box">
         <strong>{t("targetRepositories")}</strong>
-        {eligibleRepos.length ? (
+        {targetRepos.length ? (
           <ul className="target-list">
-            {eligibleRepos.slice(0, 8).map((repo) => (
+            {targetRepos.slice(0, 8).map((repo) => (
               <li key={repo.id}>
                 <span>{repo.name}</span>
-                <Tag value={repo.backupStatus} language={language} />
+                <Tag value={repositoryCheckFailed(repo) ? "check-failed" : repo.backupStatus} language={language} />
               </li>
             ))}
-            {eligibleRepos.length > 8 && <li>+ {eligibleRepos.length - 8}</li>}
+            {targetRepos.length > 8 && <li>+ {targetRepos.length - 8}</li>}
           </ul>
         ) : (
           <p>{t("noFilteredRepositoriesText")}</p>

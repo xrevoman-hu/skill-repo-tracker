@@ -76,8 +76,8 @@ const tasks: UiTask[] = [{
 describe("refreshStaleSkillConflict", () => {
   it("reads the new pending target without checking an already-refreshed source", async () => {
     const calls: string[] = [];
-    const checkRepositories = vi.fn(async () => {
-      calls.push("checkRepositories");
+    const scanRepositoryContents = vi.fn(async () => {
+      calls.push("scanRepositoryContents");
       return repositories;
     });
 
@@ -90,7 +90,7 @@ describe("refreshStaleSkillConflict", () => {
           calls.push("getConflict");
           return refreshedConflict;
         },
-        checkRepositories,
+        scanRepositoryContents,
         listRepositories: async () => {
           calls.push("listRepositories");
           return repositories;
@@ -114,7 +114,7 @@ describe("refreshStaleSkillConflict", () => {
       tasks,
       checkedSource: false,
     });
-    expect(checkRepositories).not.toHaveBeenCalled();
+    expect(scanRepositoryContents).not.toHaveBeenCalled();
     expect(calls).toEqual(["getConflict", "listRepositories", "listSkills", "listTasks"]);
   });
 
@@ -137,8 +137,8 @@ describe("refreshStaleSkillConflict", () => {
           }
           return refreshedConflict;
         },
-        checkRepositories: async (repoIds) => {
-          calls.push(`checkRepositories:${repoIds.join(",")}`);
+        scanRepositoryContents: async (repoId) => {
+          calls.push(`scanRepositoryContents:${repoId}`);
           return repositories;
         },
         listRepositories: async () => {
@@ -162,7 +162,7 @@ describe("refreshStaleSkillConflict", () => {
     expect(result.conflict).toBe(refreshedConflict);
     expect(calls).toEqual([
       "getConflict",
-      "checkRepositories:repo-1",
+      "scanRepositoryContents:repo-1",
       "getConflict",
       "listRepositories",
       "listSkills",
@@ -185,8 +185,8 @@ describe("refreshStaleSkillConflict", () => {
             code: "skill_conflict_source_refresh_required",
           });
         },
-        checkRepositories: async () => {
-          calls.push("checkRepositories");
+        scanRepositoryContents: async () => {
+          calls.push("scanRepositoryContents");
           throw checkError;
         },
         listRepositories: async () => {
@@ -210,6 +210,6 @@ describe("refreshStaleSkillConflict", () => {
       error: checkError,
     });
     expect(result.conflict).toBe(previousConflict);
-    expect(calls).toEqual(["getConflict", "checkRepositories"]);
+    expect(calls).toEqual(["getConflict", "scanRepositoryContents"]);
   });
 });

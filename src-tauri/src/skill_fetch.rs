@@ -12,6 +12,26 @@ fn stale() -> AppError {
     )
 }
 
+pub(super) fn require_active(repo: &RepoRecord, english: bool) -> Result<(), AppError> {
+    if repo.check_status == "archived" {
+        return Err(AppError::new(
+            "repository_archived",
+            if english {
+                format!(
+                    "{} ({}) is archived. Select the skill from the new branch.",
+                    repo.name, repo.ref_name
+                )
+            } else {
+                format!(
+                    "{} 的旧分支 {} 已归档，请从新分支重新选择技能。",
+                    repo.name, repo.ref_name
+                )
+            },
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn register_evidence(
     conn: &Connection,
     manifest: &serde_json::Value,
@@ -123,7 +143,7 @@ pub(super) fn binding_epoch(db: &Connection, repo: &RepoRecord) -> Result<i64, A
     db.query_row(
         "SELECT account_epoch FROM repositories WHERE id=?1 AND github_account_id IS ?2
          AND binding_invalid=0 AND ref_name=?3 AND remote_sha=?4 AND source_type='github'
-         AND created_at=?5 AND owner=?6 AND repo=?7",
+         AND created_at=?5 AND owner=?6 AND repo=?7 AND check_status!='archived'",
         params![
             repo.id,
             repo.github_account_id,
@@ -163,6 +183,7 @@ pub(super) async fn fetch(
     pinned: bool,
     english: bool,
 ) -> Result<RemoteFiles, AppError> {
+    require_active(repo, english)?;
     let (epoch, verified, when, need) = {
         let db = state.db.lock().expect("db mutex poisoned");
         let (epoch, verified, when) = db.query_row(
@@ -176,7 +197,7 @@ pub(super) async fn fetch(
                 ))
             },
         )?;
-        check_binding(&db, repo, epoch)?;
+        check_binding(&db, repo, repo.account_epoch)?;
         let mut need = pinned;
         for skill in items {
             let fresh:bool=db.query_row("SELECT scan_sha IS ?2 AND scan_digest IS NOT NULL AND accepted_digest IS scan_digest AND library_digest IS NOT NULL FROM skills WHERE id=?1",params![skill.id,verified],|r|r.get(0))?;
@@ -322,7 +343,8 @@ pub(super) async fn fetch(
     }
     if notice.is_none() && !pinned {
         let db = state.db.lock().expect("db mutex poisoned");
-        if db.execute("UPDATE repositories SET verified_at=?2 WHERE id=?1 AND verified_sha=?3 AND account_epoch=?4 AND binding_invalid=0",params![repo.id,utc_now(),sha,epoch])?!=1{return Err(stale())}
+        if db.execute("UPDATE repositories SET verified_at=?2 WHERE id=?1 AND verified_sha=?3 AND account_epoch=?4
+            AND binding_invalid=0 AND check_status<>'archived' AND remote_sha=?3",params![repo.id,utc_now(),sha,epoch])?!=1{return Err(stale())}
         if repo.github_account_id.is_some() {
             notice = Some(if english {
                 format!("{} was accessed with a linked account. The exported files will be unencrypted.", repo.name)

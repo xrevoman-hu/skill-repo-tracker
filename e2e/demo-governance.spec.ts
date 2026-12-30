@@ -152,7 +152,67 @@ test("检测全部仓库会生成可审计任务，且不访问外部服务", as
   const taskLog = page.getByRole("heading", { level: 2, name: "任务日志" });
   await expect(taskLog).toBeVisible();
   await expect(taskLog.locator("..").locator("..")).toContainText("重新计算备份状态");
+  await expect(taskLog.locator("..").locator("..")).toContainText("找不到跟踪分支 master");
+  await expect(taskLog.locator("..").locator("..")).toContainText("example-org/hello-world · master → main");
 
+  expectNoExternalRequests();
+});
+
+test("检测自动切换失效的旧默认分支，不迁移勾选、快照或扫描内容", async ({ page }) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.goto("/?lang=zh&tab=repositories");
+  await page.getByRole("button", { name: "清空选择" }).click();
+  await page.getByPlaceholder("搜索仓库名称...").fill("hello-world");
+  const history = page.getByRole("row", { name: /hello-world.*master/ });
+  await history.getByRole("checkbox").check();
+  await history.click();
+  await page.getByRole("button", { name: "检测全部" }).click();
+  await expect(page.getByRole("status")).toContainText("已自动切换 1 个仓库");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(history).toContainText("历史记录");
+  await expect(history).toContainText("1a2b3c4");
+  await expect(history.getByRole("checkbox")).toBeDisabled();
+  await expect(history.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "打开备份目录" })).toBeEnabled();
+  const target = page.getByRole("row", { name: /hello-world.*main/ });
+  await expect(target.getByRole("checkbox")).not.toBeChecked();
+  await expect(target).toContainText("待扫描");
+  await expect(page.getByRole("button", { name: "备份选中（0）" })).toBeDisabled();
+  await page.getByRole("button", { name: "从未备份" }).click();
+  await expect(history).toHaveCount(0);
+  await target.click();
+  await expect(page.getByRole("checkbox", { name: "允许备份" })).toBeChecked();
+  await page.getByRole("button", { name: "扫描内容" }).click();
+  await expect(target).not.toContainText("待扫描");
+  expectNoExternalRequests();
+});
+
+test("保留手动切换入口，确认后保留历史，显式扫描新分支，且不访问外部服务", async ({ page }) => {
+  const expectNoExternalRequests = await blockExternalRequests(page);
+  await page.goto("/?lang=zh&tab=repositories");
+  await page.getByRole("button", { name: "检测全部" }).click();
+  await page.getByRole("button", { name: "检测失败" }).click();
+  await page.getByPlaceholder("搜索仓库名称...").fill("missing-skill");
+  const old = page.locator('tr[data-repository-id="missing"]');
+  await expect(old).toContainText("找不到跟踪分支 master");
+  await old.click();
+  const inspector = page.locator(".inspector");
+  await expect(inspector).toContainText("找不到跟踪分支 master");
+  await inspector.getByRole("button", { name: "切换跟踪分支" }).click();
+  const confirmation = page.getByRole("dialog", { name: "切换跟踪分支" });
+  await expect(confirmation).toContainText("master → main");
+  await confirmation.getByRole("button", { name: "确认切换" }).click();
+  await expect(old).toContainText("历史记录");
+  await expect(old.getByRole("checkbox")).toBeDisabled();
+  const active = page.locator('tr[aria-selected="true"]');
+  await expect(active).toContainText("待扫描");
+  await page.getByRole("button", { name: "检测全部" }).click();
+  await expect(active).toContainText("待扫描");
+  await inspector.getByRole("button", { name: "扫描内容" }).click();
+  await expect(active).not.toContainText("待扫描");
+  await old.click();
+  await expect(inspector.getByRole("button", { name: "扫描内容" })).toHaveCount(0);
+  await expect(inspector.getByRole("button", { name: "立即备份" })).toBeDisabled();
   expectNoExternalRequests();
 });
 

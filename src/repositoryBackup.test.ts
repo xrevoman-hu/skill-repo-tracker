@@ -7,7 +7,7 @@ const watching = { ...allowed, id: "watching", backupEnabled: false };
 const local = { ...allowed, id: "local", sourceType: "local" };
 const backed = { ...allowed, id: "backed", backupStatus: "backed-up-latest" };
 const never = { ...allowed, id: "never", backupStatus: "never-backed-up" };
-const failed = { ...allowed, id: "failed", backupStatus: "check-failed" };
+const failed = { ...allowed, id: "failed", checkStatus: "failed" };
 
 describe("repository backup policy", () => {
   it("keeps selection independent of backup permission across pages", () => {
@@ -22,11 +22,14 @@ describe("repository backup policy", () => {
   });
 
   it("excludes watch-only rows from both manual and scheduled targets without hiding their update state", () => {
-    const repositories = [allowed, watching, local, backed, never, failed];
+    const archived = { ...allowed, id: "archived", checkStatus: "archived" };
+    const repositories = [allowed, watching, local, backed, never, failed, archived];
+    expect(toggleRepositorySelection([allowed, archived], [], true)).toEqual(["allowed"]);
+    expect(isRepositoryBackupEligible({ ...allowed, backupStatus: "check-failed" })).toBe(false);
     expect(repositoryBackupTargets(repositories, "selected", repositories.map((repository) => repository.id)))
-      .toEqual([allowed, backed, never, failed]);
-    expect(repositoryBackupTargets(repositories, "updated", [])).toEqual([allowed, never, failed]);
-    expect(repositoryBackupTargets(repositories, "all", [])).toEqual([allowed, backed, never, failed]);
+      .toEqual([allowed, backed, never]);
+    expect(repositoryBackupTargets(repositories, "updated", [])).toEqual([allowed, never]);
+    expect(repositoryBackupTargets(repositories, "all", [])).toEqual([allowed, backed, never]);
     expect(repositories.filter(needsRepositoryBackup)).toEqual([allowed, never]);
     expect(watching.backupStatus).toBe("updated-not-backed-up");
     expect(repositoryBackupTargets([watching], "selected", [watching.id])).toEqual([]);

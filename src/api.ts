@@ -85,6 +85,9 @@ export type UiRepository = {
   backupStatus: string;
   backupEnabled: boolean;
   checkStatus: string;
+  checkError?: string | null;
+  suggestedRef?: string | null;
+  scanPending?: boolean;
   url?: string;
   branch?: string;
   backupPath?: string;
@@ -551,6 +554,10 @@ export const api = {
     command<UiRepository[]>("add_local_repository", { request: { path } }),
   checkRepositories: (repoIds?: string[]) =>
     command<UiRepository[]>("check_repositories", { request: { repoIds } }),
+  scanRepositoryContents: (repoId: string) =>
+    command<UiRepository[]>("scan_repository_contents", { request: { repoId } }),
+  switchRepositoryBranch: (repoId: string, expectedRef: string, targetRef: string) =>
+    command<UiRepository[]>("switch_repository_branch", { request: { repoId, expectedRef, targetRef } }),
   updateRepositoryBackupEnabled: (repoId: string, backupEnabled: boolean) =>
     command<UiRepository>("update_repository_backup_enabled", { request: { repoId, backupEnabled } }),
   backupRepositories: (mode: string, repoIds?: string[]) =>

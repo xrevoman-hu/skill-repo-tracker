@@ -570,6 +570,9 @@ fn repo_record_with_source(source_type: &str) -> RepoRecord {
         backup_status: "local-only".into(),
         backup_enabled: true,
         check_status: "success".into(),
+        account_epoch: 0,
+        verified_sha: None,
+        error: None,
         url: "file:///tmp/skills".into(),
         branch: "local".into(),
         backup_path: None,
@@ -1432,6 +1435,18 @@ fn stale_conflict_can_refresh_to_new_remote_target_without_file_mutation() {
         )
         .unwrap();
     assert_eq!(task_count_before_refresh, 1);
+
+    // A head-only refresh cannot pair the new SHA with the previous content digest.
+    conn.execute(
+        "UPDATE repositories SET remote_sha='new-remote-sha' WHERE id=?1",
+        [&repo_id_value],
+    )
+    .unwrap();
+    let refresh_required = get_or_create_skill_update_conflict(&conn, &id).unwrap_err();
+    assert_eq!(
+        refresh_required.code,
+        "skill_conflict_source_refresh_required"
+    );
 
     let mut next_remote = remote;
     next_remote.sha = "new-remote-sha".into();
@@ -4452,8 +4467,8 @@ impl LegacyHashScenario {
 struct LegacyHashCredentials;
 
 impl adapters::CredentialStore for LegacyHashCredentials {
-    fn get(&self, _service: &str, _key: &str) -> Result<Option<String>, String> {
-        Ok(None)
+    fn get(&self, _service: &str, key: &str) -> Result<Option<String>, String> {
+        Ok((key == "fixture-catalog").then(|| "test-adapter".to_string()))
     }
 
     fn set(&self, _service: &str, _key: &str, _secret: &str) -> Result<(), String> {
@@ -5070,16 +5085,18 @@ fn check_repositories_canonicalizes_same_sha_legacy_metadata_without_reopening_h
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
 
-    let check_response = tauri::async_runtime::block_on(check_repositories(
-        CheckRepositoriesRequest {
-            repo_ids: Some(vec![repository_id]),
-        },
-        app.state(),
-    ))
-    .unwrap();
+    // Legacy hash reconciliation belongs to a content scan, never a head-only check.
+    let check_response =
+        tauri::async_runtime::block_on(repository_checks::scan_repository_contents(
+            RepositoryContentRequest {
+                repo_id: repository_id,
+            },
+            app.state(),
+        ))
+        .unwrap();
     assert!(
         check_response.ok,
-        "same-SHA repository check must succeed: {:?}",
+        "same-SHA content scan must succeed: {:?}",
         check_response.error
     );
 
@@ -5122,16 +5139,18 @@ fn check_repositories_preserves_a_pending_conflict_when_only_hash_encoding_chang
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
 
-    let check_response = tauri::async_runtime::block_on(check_repositories(
-        CheckRepositoriesRequest {
-            repo_ids: Some(vec![repository_id]),
-        },
-        app.state(),
-    ))
-    .unwrap();
+    // Legacy hash reconciliation belongs to a content scan, never a head-only check.
+    let check_response =
+        tauri::async_runtime::block_on(repository_checks::scan_repository_contents(
+            RepositoryContentRequest {
+                repo_id: repository_id,
+            },
+            app.state(),
+        ))
+        .unwrap();
     assert!(
         check_response.ok,
-        "same-SHA repository check must succeed: {:?}",
+        "same-SHA content scan must succeed: {:?}",
         check_response.error
     );
 
@@ -5573,4 +5592,649 @@ fn archive_scan_does_not_promote_a_suffix_match_to_a_root_skill() {
     let items = scan_skills_from_zip(&archive, "fixture").unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].path, "item");
+}
+
+#[test]
+fn checking_remote_head_never_fetches_an_archive_or_replaces_the_skill_index() {
+    let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+    let mut state = fixture.take_state();
+    let id = fixture.repository_id.clone();
+    state.db.lock().unwrap().execute(
+        "UPDATE repositories SET backup_enabled=0, readme_search_text='cached readme' WHERE id=?1", [&id]
+    ).unwrap();
+    let transport = Arc::new(LegacyHashGithub {
+        responses: Mutex::new(std::collections::VecDeque::from([
+            adapters::GithubHttpResponse {
+                status: 200, headers: HeaderMap::new(),
+                body: Ok(br#"{"full_name":"example-org/legacy-compatible-skill","default_branch":"main"}"#.to_vec()),
+            },
+            adapters::GithubHttpResponse {
+                status: 200, headers: HeaderMap::new(),
+                body: Ok(br#"{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#.to_vec()),
+            },
+        ])),
+    });
+    state.adapters.github = transport.clone();
+    let app = tauri::test::mock_builder()
+        .manage(state)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let result = tauri::async_runtime::block_on(check_repositories(
+        CheckRepositoriesRequest {
+            repo_ids: Some(vec![id.clone()]),
+        },
+        app.state(),
+    ))
+    .unwrap()
+    .data
+    .unwrap();
+    let repo = result.iter().find(|repo| repo.id == id).unwrap();
+    assert_eq!(repo.remote_sha, "a".repeat(40));
+    assert_eq!(repo.check_status, "success");
+    assert!(!repo.backup_enabled);
+    assert_eq!(repo.readme_search_text, "cached readme");
+    assert_eq!(repo.recognized_skills.len(), 1);
+    assert!(transport.responses.lock().unwrap().is_empty());
+    let state: State<'_, AppState> = app.state();
+    let verified: String = state
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT verified_sha FROM repositories WHERE id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(verified, LEGACY_HASH_CURRENT_SHA);
+}
+
+fn head_reply(status: u16, body: &str) -> adapters::GithubHttpResponse {
+    adapters::GithubHttpResponse {
+        status,
+        headers: HeaderMap::new(),
+        body: Ok(body.as_bytes().to_vec()),
+    }
+}
+
+fn branch_metadata() -> adapters::GithubHttpResponse {
+    head_reply(
+        200,
+        r#"{"full_name":"example-org/legacy-compatible-skill","default_branch":"trunk"}"#,
+    )
+}
+
+fn missing_main() -> adapters::GithubHttpResponse {
+    head_reply(422, r#"{"message":"No commit found for SHA: main"}"#)
+}
+
+#[test]
+fn legacy_catalog_tracking_needs_matching_local_evidence_and_unchanged_account() {
+    for case in [
+        "catalog",
+        "wrong-account",
+        "no-evidence",
+        "manual",
+        "invalid",
+        "rebound",
+        "other-ref",
+    ] {
+        let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+        let app = branch_change_app(
+            &mut fixture,
+            vec![
+                branch_metadata(),
+                missing_main(),
+                branch_metadata(),
+                missing_main(),
+                branch_metadata(),
+                head_reply(200, r#"{"sha":"next"}"#),
+            ],
+        );
+        let state: State<'_, AppState> = app.state();
+        let id = &fixture.repository_id;
+        {
+            let db = state.db.lock().unwrap();
+            upsert_github_account(
+                &db,
+                &GithubAccountRecord {
+                    id: "github:fixture".into(),
+                    login: "fixture".into(),
+                    display_name: "Fixture".into(),
+                    avatar_url: None,
+                    token_key: "fixture-catalog".into(),
+                    status: "verified".into(),
+                    scopes: String::new(),
+                    last_verified: Some(utc_now()),
+                    is_default: false,
+                },
+            )
+            .unwrap();
+            db.execute("UPDATE repositories SET github_account_id='github:fixture',backup_enabled=0 WHERE id=?1", [id]).unwrap();
+            db.execute(
+                "UPDATE repositories SET account_epoch=?2 WHERE id=?1",
+                params![id, i64::from(case == "rebound")],
+            )
+            .unwrap();
+            let repo = load_repository(&db, id).unwrap().unwrap();
+            let remote = RemoteInfo {
+                owner: repo.owner.clone(),
+                repo: repo.repo.clone(),
+                full_name: repo.name,
+                default_branch: "main".into(),
+                resolved_ref: "main".into(),
+                sha: repo.remote_sha,
+            };
+            if case != "no-evidence" {
+                record_repository_scan(
+                    &db,
+                    &remote,
+                    &[],
+                    RETRY_ADD_REPOSITORY_FROM_GITHUB,
+                    &AddRepositoryFromGithubRequest {
+                        account_id: if case == "wrong-account" {
+                            "github:other"
+                        } else {
+                            "github:fixture"
+                        }
+                        .into(),
+                        owner: repo.owner,
+                        repo: repo.repo,
+                        ref_name: Some("main".into()),
+                    },
+                )
+                .unwrap();
+            }
+            if matches!(case, "manual" | "other-ref") {
+                record_repository_scan(
+                    &db,
+                    &remote,
+                    &[],
+                    RETRY_ADD_REPOSITORY,
+                    &AddRepositoryRequest {
+                        url: repo.url,
+                        ref_name: if case == "manual" { "main" } else { "v1" }.into(),
+                        note: None,
+                    },
+                )
+                .unwrap();
+            }
+            if case == "invalid" {
+                db.execute(
+                    "UPDATE backup_jobs SET retry_payload='{' WHERE retry_action=?1",
+                    [RETRY_ADD_REPOSITORY_FROM_GITHUB],
+                )
+                .unwrap();
+            }
+        }
+        let old = check_one(&app, id);
+        let db = state.db.lock().unwrap();
+        let new = load_repository(&db, "github:example-org/legacy-compatible-skill:trunk").unwrap();
+        if matches!(case, "catalog" | "other-ref") {
+            assert_eq!(old.check_status, "archived", "{case} {:?}", old.check_error);
+            let new = new.unwrap();
+            assert_eq!(new.github_account_id.as_deref(), Some("github:fixture"));
+            assert!(!new.backup_enabled);
+            assert_eq!(new.remote_sha, "next");
+        } else {
+            assert!(new.is_none(), "{case}");
+            assert_eq!(old.check_status, "failed");
+        }
+    }
+}
+
+#[test]
+fn archived_previews_use_the_original_versions_even_if_the_ref_is_reused() {
+    struct HistoryPreview;
+    impl adapters::GithubHttpAdapter for HistoryPreview {
+        fn execute(&self, request: reqwest::Request) -> adapters::GithubHttpFuture<'_> {
+            let readme = request.url().path().ends_with("/readme");
+            assert_eq!(
+                request.url().query(),
+                Some(if readme {
+                    "ref=historical"
+                } else {
+                    "ref=indexed"
+                })
+            );
+            Box::pin(async { Ok(head_reply(200, r#"{"content":"b2xk"}"#)) })
+        }
+    }
+    let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+    let mut state = fixture.take_state();
+    state.adapters.github = Arc::new(HistoryPreview);
+    state.db.lock().unwrap().execute_batch(
+        "UPDATE repositories SET check_status='archived',remote_sha='historical',verified_sha='indexed';
+         UPDATE skills SET installed=0,local_path=NULL,install_path=NULL,deleted_path=NULL;"
+    ).unwrap();
+    let app = tauri::test::mock_builder()
+        .manage(state)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let detail = tauri::async_runtime::block_on(get_skill_detail(
+        SkillActionRequest {
+            skill_id: fixture.skill_id.clone(),
+        },
+        app.state(),
+    ))
+    .unwrap()
+    .data
+    .unwrap();
+    assert_eq!(detail.status, "source-unavailable");
+    assert_eq!(detail.skill_md, "old");
+    let readme = tauri::async_runtime::block_on(get_repository_readme(
+        RepositoryContentRequest {
+            repo_id: fixture.repository_id.clone(),
+        },
+        app.state(),
+    ))
+    .unwrap()
+    .data
+    .unwrap();
+    assert_eq!(readme.readme, "old");
+}
+
+#[test]
+fn default_tracking_does_not_switch_if_the_old_branch_still_resolves_or_recovers() {
+    for recovered in [false, true] {
+        let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+        let mut responses = vec![branch_metadata()];
+        if recovered {
+            responses.extend([missing_main(), branch_metadata()]);
+        }
+        responses.push(head_reply(200, r#"{"sha":"available"}"#));
+        let app = branch_change_app(&mut fixture, responses);
+        let state: State<'_, AppState> = app.state();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE repositories SET source_identity='github:default:0'",
+                [],
+            )
+            .unwrap();
+        let row = check_one(&app, &fixture.repository_id);
+        assert_eq!(row.ref_name, "main");
+        assert_eq!(row.backup_path, "history.zip");
+        assert!(row.backup_enabled);
+        assert_eq!(list_repositories(app.state()).data.unwrap().len(), 1);
+        if recovered {
+            assert!(row
+                .check_error
+                .unwrap()
+                .contains("repository_branch_changed"));
+        } else {
+            assert_eq!(row.remote_sha, "available");
+            assert_eq!(row.check_status, "success");
+        }
+    }
+}
+
+#[test]
+fn checks_follow_only_default_tracking_and_keep_the_original_backup() {
+    for (requested, expected) in [("", "archived"), ("main", "failed")] {
+        let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+        let app = branch_change_app(
+            &mut fixture,
+            vec![
+                head_reply(
+                    200,
+                    r#"{"full_name":"example-org/legacy-compatible-skill","default_branch":"main"}"#,
+                ),
+                head_reply(200, r#"{"sha":"initial"}"#),
+                adapters::GithubHttpResponse {
+                    status: 200,
+                    headers: HeaderMap::new(),
+                    body: Ok(zip_with_files(&[("fixture/README.md", b"sample")])),
+                },
+                branch_metadata(),
+                missing_main(),
+                branch_metadata(),
+                missing_main(),
+                branch_metadata(),
+                head_reply(200, r#"{"sha":"new"}"#),
+            ],
+        );
+        let result = tauri::async_runtime::block_on(add_repository(
+            AddRepositoryRequest {
+                url: "https://github.com/example-org/legacy-compatible-skill".into(),
+                ref_name: requested.into(),
+                note: None,
+            },
+            app.state(),
+        ))
+        .unwrap();
+        assert!(result.ok, "{:?}", result.error);
+        let row = check_one(&app, &fixture.repository_id);
+        assert_eq!(row.check_status, expected);
+        assert_eq!(row.backup_path, "history.zip");
+        let rows = list_repositories(app.state()).data.unwrap();
+        let new = rows.iter().find(|r| r.ref_name == "trunk");
+        if requested.is_empty() {
+            let new = new.unwrap();
+            assert!(new.scan_pending && new.backup_enabled);
+            assert_eq!(new.last_backup_sha, "none");
+            assert_eq!(new.remote_sha, "new");
+            let tasks = list_tasks(app.state()).data.unwrap();
+            let task = tasks
+                .iter()
+                .find(|t| t.kind == "Check remote state")
+                .unwrap();
+            assert_eq!(task.status, "success");
+            assert!(task.log[0].contains("main → trunk"));
+        } else {
+            assert!(new.is_none());
+            assert_eq!(row.suggested_ref.as_deref(), Some("trunk"));
+        }
+    }
+}
+
+fn branch_change_app(
+    fixture: &mut LegacyHashFixture,
+    replies: Vec<adapters::GithubHttpResponse>,
+) -> tauri::App<tauri::test::MockRuntime> {
+    let mut state = fixture.take_state();
+    state.adapters.github = Arc::new(LegacyHashGithub {
+        responses: Mutex::new(replies.into()),
+    });
+    state.db.lock().unwrap().execute(
+        "UPDATE repositories SET last_backup_sha=remote_sha,backup_path='history.zip',snapshot_time=created_at WHERE id=?1",
+        [&fixture.repository_id],
+    ).unwrap();
+    tauri::test::mock_builder()
+        .manage(state)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap()
+}
+
+fn check_one(app: &tauri::App<tauri::test::MockRuntime>, id: &str) -> UiRepository {
+    tauri::async_runtime::block_on(check_repositories(
+        CheckRepositoriesRequest {
+            repo_ids: Some(vec![id.into()]),
+        },
+        app.state(),
+    ))
+    .unwrap()
+    .data
+    .unwrap()
+    .into_iter()
+    .find(|row| row.id == id)
+    .unwrap()
+}
+
+fn confirm_trunk(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    id: &str,
+) -> ApiResponse<Vec<UiRepository>> {
+    tauri::async_runtime::block_on(repository_checks::switch_repository_branch(
+        repository_checks::BranchSwitch {
+            repo_id: id.into(),
+            expected_ref: "main".into(),
+            target_ref: "trunk".into(),
+        },
+        app.state(),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn confirmed_default_branch_preserves_the_old_snapshot_and_uses_a_fresh_identity() {
+    let mut fixture = LegacyHashFixture::new(LegacyHashScenario::PendingConflict);
+    let app = branch_change_app(
+        &mut fixture,
+        vec![
+            branch_metadata(),
+            missing_main(),
+            branch_metadata(),
+            missing_main(),
+            branch_metadata(),
+            head_reply(200, r#"{"sha":"abcd1234"}"#),
+        ],
+    );
+    let id = &fixture.repository_id;
+    let failed = check_one(&app, id);
+    assert_eq!(failed.suggested_ref.as_deref(), Some("trunk"));
+    assert_eq!(failed.check_status, "failed");
+    assert_eq!(failed.remote_sha, LEGACY_HASH_CURRENT_SHA);
+    assert!(failed
+        .check_error
+        .as_deref()
+        .unwrap()
+        .contains("ref_not_found"));
+    let records = confirm_trunk(&app, id).data.unwrap();
+    let state: State<'_, AppState> = app.state();
+    {
+        let db = state.db.lock().unwrap();
+        assert!(load_active_skill_update_conflict(&db, &fixture.skill_id)
+            .unwrap()
+            .is_none());
+        let last = load_latest_skill_update_conflict(&db, &fixture.skill_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(last.status, "stale");
+        assert!(load_ui_tasks(&db)
+            .unwrap()
+            .iter()
+            .any(|t| t.id == last.task_id && t.status == "interrupted"));
+        assert_eq!(
+            load_ui_skills(&db)
+                .unwrap()
+                .iter()
+                .find(|s| s.id == fixture.skill_id)
+                .unwrap()
+                .status,
+            "source-unavailable"
+        );
+    }
+    let old = records.iter().find(|r| r.id == *id).unwrap();
+    assert_eq!(old.check_status, "archived");
+    assert!(!old.backup_enabled);
+    assert_eq!(old.backup_path, "history.zip");
+    assert_eq!(old.last_backup_sha, LEGACY_HASH_CURRENT_SHA);
+    assert_eq!(old.recognized_skills[0].id, fixture.skill_id);
+    assert!(old.suggested_ref.is_none());
+    let new = records.iter().find(|r| r.ref_name == "trunk").unwrap();
+    assert_eq!(new.id, "github:example-org/legacy-compatible-skill:trunk");
+    assert_eq!(new.remote_sha, "abcd1234");
+    assert_eq!(new.backup_status, "never-backed-up");
+    assert_eq!(new.last_backup_sha, "none");
+    assert!(new.scan_pending && new.backup_enabled);
+    assert!(new.recognized_skills.is_empty());
+    assert_eq!(check_one(&app, id).check_status, "archived");
+    assert!(!confirm_trunk(&app, id).ok);
+    assert!(
+        !tauri::async_runtime::block_on(repository_checks::scan_repository_contents(
+            RepositoryContentRequest {
+                repo_id: id.clone()
+            },
+            app.state()
+        ))
+        .unwrap()
+        .ok
+    );
+}
+
+#[test]
+fn switching_rechecks_the_old_ref_and_rolls_back_on_collision_or_db_failure() {
+    for scenario in ["recovered", "duplicate", "db-error", "renamed"] {
+        let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+        let mut responses = vec![branch_metadata(), missing_main(), branch_metadata()];
+        if scenario == "recovered" {
+            responses.push(head_reply(200, r#"{"sha":"restored"}"#));
+        } else {
+            responses.push(missing_main());
+            responses.push(if scenario == "renamed" {
+                head_reply(
+                    200,
+                    r#"{"full_name":"other/changed","default_branch":"trunk"}"#,
+                )
+            } else {
+                branch_metadata()
+            });
+            responses.push(head_reply(200, r#"{"sha":"new"}"#));
+        }
+        let app = branch_change_app(&mut fixture, responses);
+        let id = &fixture.repository_id;
+        assert_eq!(check_one(&app, id).suggested_ref.as_deref(), Some("trunk"));
+        let state: State<'_, AppState> = app.state();
+        if scenario == "db-error" {
+            state.db.lock().unwrap().execute_batch("CREATE TRIGGER block_change BEFORE INSERT ON repositories BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").unwrap();
+        }
+        if scenario == "duplicate" {
+            state.db.lock().unwrap().execute_batch("INSERT INTO repositories(id,name,owner,repo,ref_name,repo_type,url,branch,created_at,updated_at,remote_sha) SELECT 'github:example-org/legacy-compatible-skill:trunk',name,owner,repo,'trunk',repo_type,url,'trunk',created_at,updated_at,'existing' FROM repositories WHERE ref_name='main';").unwrap();
+        }
+        let err = confirm_trunk(&app, id).error.unwrap();
+        assert_eq!(
+            err.code,
+            match scenario {
+                "db-error" => "sqlite_error",
+                "duplicate" => "repository_branch_exists",
+                _ => "repository_branch_changed",
+            }
+        );
+        let db = state.db.lock().unwrap();
+        let original = load_repository(&db, id).unwrap().unwrap();
+        assert!(original.backup_enabled);
+        assert_eq!(original.check_status, "failed");
+        assert_eq!(original.backup_path.as_deref(), Some("history.zip"));
+        let target =
+            load_repository(&db, "github:example-org/legacy-compatible-skill:trunk").unwrap();
+        assert_eq!(
+            target.map(|r| r.remote_sha),
+            (scenario == "duplicate").then(|| "existing".to_string())
+        );
+    }
+}
+
+#[test]
+fn identity_failures_are_visible_and_a_later_success_clears_the_reason() {
+    let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+    let app = branch_change_app(
+        &mut fixture,
+        vec![
+            head_reply(
+                200,
+                r#"{"full_name":"new-owner/changed","default_branch":"main"}"#,
+            ),
+            head_reply(200, r#"{"sha":"invalid-target"}"#),
+            branch_metadata(),
+            head_reply(200, &format!(r#"{{"sha":"{LEGACY_HASH_CURRENT_SHA}"}}"#)),
+        ],
+    );
+    let id = &fixture.repository_id;
+    let row = check_one(&app, id);
+    assert_eq!(row.check_status, "failed");
+    assert_eq!(row.backup_status, "check-failed");
+    assert_eq!(row.remote_sha, LEGACY_HASH_CURRENT_SHA);
+    assert!(row.check_error.unwrap().contains("new-owner/changed"));
+    assert!(row.suggested_ref.is_none());
+    assert!(list_tasks(app.state()).data.unwrap()[0].log[0].contains("repository_identity_changed"));
+    let row = check_one(&app, id);
+    assert_eq!(row.check_status, "success");
+    assert_eq!(row.backup_status, "backed-up-latest");
+    assert!(!row.scan_pending && row.check_error.is_none());
+    assert_eq!(row.ref_name, "main");
+    assert_eq!(row.branch, "trunk");
+}
+
+#[test]
+fn archive_timeout_during_explicit_scan_keeps_a_valid_head_and_previous_index() {
+    let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+    let app = branch_change_app(
+        &mut fixture,
+        vec![
+            branch_metadata(),
+            head_reply(200, r#"{"sha":"next"}"#),
+            adapters::GithubHttpResponse {
+                status: 200,
+                headers: HeaderMap::new(),
+                body: Err("github_request_timeout: slow archive".into()),
+            },
+        ],
+    );
+    let id = &fixture.repository_id;
+    let result = tauri::async_runtime::block_on(repository_checks::scan_repository_contents(
+        RepositoryContentRequest {
+            repo_id: id.clone(),
+        },
+        app.state(),
+    ))
+    .unwrap();
+    assert_eq!(result.error.unwrap().code, "github_timeout");
+    let rows = list_repositories(app.state()).data.unwrap();
+    let row = rows.iter().find(|r| &r.id == id).unwrap();
+    assert_eq!(row.check_status, "success");
+    assert_eq!(row.backup_status, "updated-not-backed-up");
+    assert_eq!(row.remote_sha, "next");
+    assert!(row.check_error.is_none() && row.scan_pending);
+    assert_eq!(row.recognized_skills[0].id, fixture.skill_id);
+    let tasks = list_tasks(app.state()).data.unwrap();
+    assert_eq!(tasks[0].kind, "Scan repository");
+    assert_eq!(tasks[0].status, "failed");
+}
+
+#[test]
+fn importing_an_older_export_cannot_reactivate_a_historical_branch() {
+    let db = Connection::open_in_memory().unwrap();
+    migrate(&db).unwrap();
+    let id =
+        save_repository_with_account(&db, &remote_for_skill_sync_status(), &[], None, "").unwrap();
+    let package = build_migration_package(&db).unwrap();
+    db.execute("UPDATE repositories SET check_status='archived',backup_enabled=0,backup_path='history.zip' WHERE id=?1",[&id]).unwrap();
+    assert_eq!(
+        merge_migration_package(&db, &package).unwrap_err().code,
+        "skill_source_collision"
+    );
+    let row = load_repository(&db, &id).unwrap().unwrap();
+    assert_eq!(row.check_status, "archived");
+    assert!(!row.backup_enabled);
+    assert_eq!(row.backup_path.as_deref(), Some("history.zip"));
+}
+
+#[test]
+fn a_late_check_cannot_replace_a_newer_failure_for_the_same_sha() {
+    let mut fixture = LegacyHashFixture::new(LegacyHashScenario::HandledCustomization);
+    let app = branch_change_app(&mut fixture, vec![branch_metadata(), missing_main()]);
+    let state: State<'_, AppState> = app.state();
+    let id = &fixture.repository_id;
+    let before = load_repository(&state.db.lock().unwrap(), id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(check_one(&app, id).check_status, "failed");
+    let err =
+        tauri::async_runtime::block_on(repository_checks::check_head(&state, &before)).unwrap_err();
+    assert_eq!(err.code, "repository_changed");
+    let after = load_repository(&state.db.lock().unwrap(), id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.remote_sha, before.remote_sha);
+    assert_eq!(after.check_status, "failed");
+    assert_eq!(
+        repository_checks::diagnostic(&after).1.as_deref(),
+        Some("trunk")
+    );
+}
+
+#[test]
+fn old_diagnostics_hide_raw_transport_details_and_never_authorize_a_switch() {
+    let mut repo = repo_record_with_source("github");
+    repo.check_status = "failed".into();
+    repo.error = Some("源码 ZIP 读取失败。 [github_timeout]: untrusted response".into());
+    let (message, suggestion) = repository_checks::diagnostic(&repo);
+    assert_eq!(
+        message.as_deref(),
+        Some("源码 ZIP 读取失败。 [github_timeout]")
+    );
+    assert!(suggestion.is_none());
+    for old in [
+        "unknown private details",
+        "untrusted response [made_up]: details",
+        "{}",
+    ] {
+        repo.error = Some(old.into());
+        let (message, suggestion) = repository_checks::diagnostic(&repo);
+        assert_eq!(message.as_deref(), Some("没有可用的失败原因，请重新检测。"));
+        assert!(suggestion.is_none());
+    }
 }

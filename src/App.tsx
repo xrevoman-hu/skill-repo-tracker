@@ -18,7 +18,6 @@ import type {
   MigrationPackageSummary,
   PluginDetail,
   PluginSkillSummary,
-  RepositoryReadme,
   SkillDetail,
   SkillPluginReference,
   SkillUpdateConflict,
@@ -36,7 +35,7 @@ import { SkillConversion, SkillLinkControls, useSkillLinks } from "./SkillLinks"
 import type { LinkController } from "./SkillLinks";
 import { copyTarget } from "./skillDistribution";
 import type { AppService } from "./appService";
-import { Button, EmptyState, Modal, Tag, statusLabel } from "./UiPrimitives";
+import { Button, Detail, EmptyState, Modal, Section, Tag, statusLabel } from "./UiPrimitives";
 export { Button } from "./UiPrimitives";
 import { openGithub } from "./externalNavigation";
 import { GitHubWorkbench } from "./GitHubWorkbench";
@@ -52,7 +51,9 @@ import type { NoteCandidate } from "./DeepSeekNotes";
 import { DeepSeekSettings } from "./DeepSeekSettings";
 import { AppearanceSettings, MigrationSettings, ScheduleSettings, SettingsSection, SettingRow } from "./PreferenceSections";
 import { RepositoryBackupModal, RepositorySelectionActions } from "./RepositoryBackupControls";
-import { isRepositoryBackupEligible, needsRepositoryBackup, repositoryBackupTargets } from "./repositoryBackup";
+import { RepositoryBackupTag, RepositoryCheckCell, RepositorySource } from "./RepositoryCheckControls";
+import type { RepositoryActions } from "./RepositoryCheckControls";
+import { isRepositoryBackupEligible, needsRepositoryBackup, repositoryBackupCandidates, repositoryBackupTargets, repositoryCheckFailed, repositoryCounts } from "./repositoryBackup";
 import { RepositorySelectAll } from "./RepositorySelectAll";
 import type { PromptExportKind, PromptLeaveContext } from "./PromptsView";
 import { createPromptLibraryApi } from "./promptLibraryAdapter";
@@ -72,7 +73,7 @@ import {
   settleCoordinatedTask,
 } from "./taskCoordinator";
 import type { CoordinatedTaskResult } from "./taskCoordinator";
-import { createWorkspaceController } from "./workspaceController";
+import { activeCatalog, archivedIds, createWorkspaceController, applyRepositoryAction } from "./workspaceController";
 import { TasksView } from "./TasksView";
 import { canRetryTask, failedTaskDiagnostic, formatTaskDiagnostic, taskText, visibleTaskDiagnostics } from "./taskDiagnostics";
 export { TasksView } from "./TasksView";
@@ -658,7 +659,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   const [nextAutoBackupAt, setNextAutoBackupAt] = useState<Date | null>(null);
   const [newRepo, setNewRepo] = useState<NewRepositoryDraft>({
     url: "",
-    ref: "main",
+    ref: "",
     note: "",
   });
   const t: Translate = (key) => getCopy(language, key);
@@ -849,7 +850,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
   }
 
   function finishWorkspaceTask<T>(
-    actionKey: string, taskId: string, result: CoordinatedTaskResult<T>, onCompleted: () => void,
+    actionKey: string, taskId: string, result: CoordinatedTaskResult<T>, onCompleted: (value: T) => void,
   ) {
     settleCoordinatedTask(result, {
       cleanup: () => finishOptimisticTask(actionKey, taskId, result.status === "failed" ? { error: result.error } : undefined),
@@ -959,22 +960,15 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     t,
   };
 
+  const repoView = useMemo(() => ({ activeTab, inspectorRepoId, repoFilter, search, repoContentSearch, repoPagination, repoSort }),
+    [activeTab, inspectorRepoId, repoFilter, search, repoContentSearch, repoPagination, repoSort]);
+  const latestRepoView = useRef(repoView);
+  latestRepoView.current = repoView;
   const inspectorRepo = repositories.find((repo) => repo.id === inspectorRepoId);
   const selectedSkill = skills.find((skill) => skill.id === selectedSkillId);
   const selectedPlugin = plugins.find((plugin) => plugin.id === selectedPluginId);
 
-  const counts = useMemo(() => {
-    return {
-      total: repositories.length,
-      skill: repositories.filter((repo) => repo.type === "skill repo").length,
-      generic: repositories.filter((repo) => repo.type === "generic repo").length,
-      unknown: repositories.filter((repo) => repo.type === "unknown").length,
-      backed: repositories.filter((repo) => repo.backupEnabled && repo.backupStatus === "backed-up-latest").length,
-      excluded: repositories.filter((repo) => !repo.backupEnabled).length,
-      updated: repositories.filter((repo) => repo.backupEnabled && repo.backupStatus === "updated-not-backed-up").length,
-      failed: repositories.filter((repo) => repo.backupStatus === "check-failed").length,
-    };
-  }, [repositories]);
+  const counts = useMemo(() => repositoryCounts(repositories), [repositories]);
 
   const repositoryPage = useMemo(
     () =>
@@ -988,10 +982,10 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
             repoFilter === "all" ||
             (repoFilter === "skill" && repo.type === "skill repo") ||
             (repoFilter === "generic" && repo.type === "generic repo") ||
-            (repoFilter === "updated" && repo.backupStatus === "updated-not-backed-up") ||
-            (repoFilter === "failed" && repo.backupStatus === "check-failed") ||
-            (repoFilter === "never" && repo.backupEnabled && repo.backupStatus === "never-backed-up") ||
-            (repoFilter === "excluded" && !repo.backupEnabled);
+            (repoFilter === "updated" && !repositoryCheckFailed(repo) && repo.checkStatus !== "archived" && repo.backupStatus === "updated-not-backed-up") ||
+            (repoFilter === "failed" && repositoryCheckFailed(repo)) ||
+            (repoFilter === "never" && isRepositoryBackupEligible(repo) && repo.backupStatus === "never-backed-up") ||
+            (repoFilter === "excluded" && !repo.backupEnabled && repo.checkStatus !== "archived");
           return matchesSearch && matchesContentSearch && matchesFilter;
         },
         compare: (left, right) => {
@@ -1109,16 +1103,8 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     }
   }, [filteredPlugins, selectedPluginId]);
 
-  function backupTargetRepos(
-    mode = "updated",
-    repoIds: string[] = [],
-    sourceRepositories = repositories,
-  ) {
-    return repositoryBackupTargets(sourceRepositories, mode, repoIds.length ? repoIds : selectedRows);
-  }
-
   function resetNewRepo() {
-    setNewRepo({ url: "", ref: "main", note: "" });
+    setNewRepo({ url: "", ref: "", note: "" });
   }
 
   function openAddRepoModal() {
@@ -1169,8 +1155,36 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
       target: "All repositories",
       summary: "remote check started",
     });
+    const before = workspaceController.snapshot().repositories;
     const result = await workspaceController.checkRepositories();
-    finishWorkspaceTask(actionKey, optimisticTaskId, result, () => showToast(t("remoteRefreshed")));
+    finishWorkspaceTask(actionKey, optimisticTaskId, result, ({ repositories }) => {
+      const count = archivedIds(repositories).size - archivedIds(before).size;
+      showToast(count > 0 ? formatCopy(t("autoSwitched"), { count }) : t("remoteRefreshed"));
+    });
+  }
+
+  async function changeRepository(repo: UiRepository, targetRef?: string) {
+    if (workspaceController.isBusy() || repo.checkStatus === "archived") return;
+    const actionKey = `${targetRef ? "switch" : "scan"}:${repo.id}`;
+    const taskId = beginOptimisticTask(actionKey, {
+      kind: targetRef ? "Switch repository branch" : "Scan repository",
+      target: `${repo.name}@${repo.ref}`,
+      summary: targetRef ? `${repo.ref} → ${targetRef}` : "repository scan started",
+    });
+    const result = await workspaceController.runWorkspaceTask(current =>
+      applyRepositoryAction(appService, current, repo, targetRef, t("repositoryResultMissing")));
+    finishWorkspaceTask(actionKey, taskId, result, ({ targetId }) => {
+      if (targetRef && latestRepoView.current === repoView) {
+        setInspectorRepoId(targetId);
+        setSelectedRepoId(targetId);
+        if (repoFilter !== "all" || repoContentSearch || repositories.length >= repoPagination.pageSize) {
+          setRepoFilter("all");
+          setRepoContentSearch("");
+          setSearch(repo.name);
+        }
+      }
+      showToast(`${repo.name}@${targetRef || repo.ref} · ${t(targetRef ? "branchSwitched" : "contentsScanned")}`);
+    });
   }
 
   function addTask(task: DemoTaskInput) {
@@ -1758,12 +1772,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     setActionPending(actionKey, true);
     if (desktopRuntime) {
       try {
-        const nextRepos = await api.addRepositoryFromGithub(
-          repo.accountId,
-          repo.owner,
-          repo.repo,
-          repo.defaultBranch || "main",
-        );
+        const nextRepos = await api.addRepositoryFromGithub(repo.accountId, repo.owner, repo.repo);
         const [nextSkills, nextPlugins, nextTasks, nextCatalog] = await Promise.all([
           api.listSkills(),
           api.listPlugins(),
@@ -1852,7 +1861,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     try {
       const result = await appService.addRepository({
         url: newRepo.url,
-        refName: newRepo.ref || "main",
+        refName: newRepo.ref.trim(),
         note: newRepo.note,
       }, workspaceController.snapshot());
       workspaceController.invalidate(true);
@@ -1885,7 +1894,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
     const actionKey = `backup:${mode}`;
     if (isPending(actionKey) || workspaceController.isBusy()) return;
     const current = workspaceController.snapshot();
-    const targetRepos = backupTargetRepos(mode, repoIds, current.repositories);
+    const targetRepos = repositoryBackupTargets(current.repositories, mode, repoIds.length ? repoIds : selectedRows);
     const targetIds = targetRepos.map((repo) => repo.id);
     if (!targetIds.length) return;
     const optimisticTaskId = beginOptimisticTask(actionKey, {
@@ -2086,27 +2095,25 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
         if (!skill) throw new Error(t("conflictLoadFailed"));
 
         if (desktopRuntime) {
-          const refreshResult = await refreshStaleSkillConflict({
-            previousConflict: conflict,
-            skillId: skill.id,
-            repoId: skill.repoId,
-            dependencies: {
-              getConflict: api.getSkillUpdateConflict,
-              checkRepositories: api.checkRepositories,
-              listRepositories: api.listRepositories,
-              listSkills: api.listSkills,
-              listTasks: api.listTasks,
-            },
+          const result = await workspaceController.runWorkspaceTask(async () => {
+            const refresh = await refreshStaleSkillConflict({
+              previousConflict: conflict, skillId: skill.id, repoId: skill.repoId,
+              dependencies: {
+                getConflict: api.getSkillUpdateConflict, scanRepositoryContents: api.scanRepositoryContents,
+                listRepositories: api.listRepositories, listSkills: api.listSkills, listTasks: api.listTasks,
+              },
+            });
+            if (refresh.kind === "failed") throw refresh.error;
+            return { ...refresh, plugins: await api.listPlugins() };
           });
-          if (refreshResult.kind === "failed") {
-            setActiveSkillConflict(refreshResult.conflict);
-            showToast(errorMessage(refreshResult.error, t("conflictVerifyFailed")));
+          if (result.status !== "completed") {
+            if (result.status === "failed") {
+              setActiveSkillConflict(conflict);
+              showToast(errorMessage(result.error, t("conflictVerifyFailed")));
+            } else if (result.status === "skipped") showToast(t("workspaceBusy"));
             return;
           }
-          setRepositories(refreshResult.repositories);
-          setSkills(refreshResult.skills);
-          setTasks(refreshResult.tasks);
-          setActiveSkillConflict(refreshResult.conflict);
+          setActiveSkillConflict(result.value.conflict);
           showToast(t("conflictTargetRefreshed"));
           return;
         }
@@ -2589,7 +2596,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
               draftNotes={aiEnabled ? openAiNotes : undefined}
               aiLanguage={language}
               accounts={githubAccounts}
-              repositories={githubRepositories}
+              repositories={activeCatalog(githubRepositories, repositories)}
               activeAccountId={activeGithubAccountId}
               setActiveAccountId={setActiveGithubAccountId}
               isPending={isPending}
@@ -2706,6 +2713,11 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
           {activeTab === "repositories" && inspectorRepo && (
             <Inspector
+              actions={{
+                busy: workspaceController.isBusy(),
+                blockSwitch: draftBlocked || isPending(`backup-preference:${inspectorRepo.id}`),
+                change: changeRepository, readme: api.getRepositoryReadme, readError: errorMessage,
+              }}
               singleAction={singleNote(inspectorRepo)}
               onNoteDirty={setNoteDirty}
               key={inspectorRepo.id}
@@ -2842,7 +2854,7 @@ export function App({ appService: injectedAppService }: AppProps = {}) {
 
       {modal?.type === "backup" && (
         <RepositoryBackupModal
-          targetRepos={backupTargetRepos(modal.mode || "updated", modal.repoIds || [])}
+          targetRepos={repositoryBackupCandidates(repositories, modal.mode || "updated", modal.repoIds ?? selectedRows)}
           backupRoot={backupRoot}
           onClose={() => setModal(null)}
           onConfirm={() => confirmBackup(modal.mode || "updated", modal.repoIds || [])}
@@ -3022,7 +3034,7 @@ function Toolbar({
               setModal({
                 type: "backup",
                 mode: "selected",
-                repoIds: selectedBackupableRepositories.map((repository) => repository.id),
+                repoIds: selectedRepositories.map((repository) => repository.id),
               })
             }
             onClear={clearSelectedRows}
@@ -3307,11 +3319,9 @@ export function RepositoriesView({
                     <td>{repo.skills}</td>
                     <td className="mono" title={remoteSha}>{remoteSha}</td>
                     <td className="mono" title={lastBackupSha}>{lastBackupSha}</td>
+                    <RepositoryCheckCell repo={repo} language={language} t={t} />
                     <td>
-                      <Tag value={repo.checkStatus || "unknown"} language={language} />
-                    </td>
-                    <td>
-                      <Tag value={repo.backupEnabled ? repo.backupStatus : "backup-excluded"} language={language} />
+                      <RepositoryBackupTag repo={repo} language={language} />
                     </td>
                     <td>
                       <div className="row-actions">
@@ -3418,6 +3428,7 @@ export function RepositoriesView({
 }
 
 type InspectorProps = {
+  actions: RepositoryActions;
   singleAction?: ReactNode;
   onNoteDirty: (dirty: boolean) => void;
   repo: UiRepository;
@@ -3437,6 +3448,7 @@ type InspectorProps = {
 };
 
 function Inspector({
+  actions,
   onNoteDirty,
   singleAction,
   repo,
@@ -3456,10 +3468,6 @@ function Inspector({
 }: InspectorProps) {
   const recognizedSkills = repo.recognizedSkills || [];
   const repoUrl = repo.url;
-  const [readmeOpen, setReadmeOpen] = useState(false);
-  const [readme, setReadme] = useState<RepositoryReadme | null>(null);
-  const [readmeLoading, setReadmeLoading] = useState(false);
-  const [readmeError, setReadmeError] = useState("");
   const [noteDraft, setNoteDraft] = useState(repo.note || "");
   const hasManifest =
     repo.lastBackupSha &&
@@ -3472,30 +3480,8 @@ function Inspector({
   const manifestPath = hasManifest ? `${repo.backupPath}/manifest.json` : "";
 
   useEffect(() => {
-    setReadmeOpen(false);
-    setReadme(null);
-    setReadmeError("");
-    setNoteDraft(repo.note || "");
-  }, [repo.id]);
-
-  useEffect(() => {
     setNoteDraft(repo.note || "");
   }, [repo.note]);
-
-  async function loadReadme() {
-    setReadmeOpen(true);
-    if (readme || readmeLoading) return;
-    setReadmeError("");
-    setReadmeLoading(true);
-    try {
-      const nextReadme = await api.getRepositoryReadme(repo.id);
-      setReadme(nextReadme);
-    } catch (error: unknown) {
-      setReadmeError(errorMessage(error, t("readmeUnavailable")));
-    } finally {
-      setReadmeLoading(false);
-    }
-  }
 
   return (
     <aside className="inspector">
@@ -3509,32 +3495,15 @@ function Inspector({
         </button>
       </header>
 
-      <Section title={t("source")}>
-        <Detail label={repo.sourceType === "local" ? t("localSource") : t("sourceUrl")} value={repo.localPath || repo.url} link={repo.sourceType !== "local"} />
-        <Detail label={t("defaultBranch")} value={repo.branch} />
-        <Detail label={t("remoteRevision")} value={displayValue(repo.remoteSha, language)} mono />
-        <div className="inline-action-row">
-          <Button onClick={loadReadme}>{readmeOpen ? t("refreshReadme") : t("viewReadme")}</Button>
-        </div>
-        {readmeOpen && (
-          <div className="markdown-preview-block">
-            {readmeLoading && <p className="empty-note">{t("loading")}</p>}
-            {readmeError && <p className="empty-note error-note">{readmeError}</p>}
-            {readme && (
-              <>
-                <div className="preview-meta mono">{readme.sourcePath}</div>
-                <pre>{readme.readme}</pre>
-              </>
-            )}
-          </div>
-        )}
-      </Section>
+      <RepositorySource repo={repo} remoteSha={displayValue(repo.remoteSha, language)}
+        sourceUrl={repo.sourceType === "local" ? repo.localPath || repo.url : repo.url && <a href="#source">{repo.url}</a>}
+        actions={actions} isPending={isPending} language={language} t={t} />
 
       <Section title={t("backupSnapshot")}>
-        {repo.sourceType === "github" && <>
+        {repo.sourceType === "github" && repo.checkStatus !== "archived" && <>
           <label className="checkbox-row">
             <input type="checkbox" checked={repo.backupEnabled}
-              disabled={isPending(`backup-preference:${repo.id}`)}
+              disabled={isPending(`backup-preference:${repo.id}`) || isPending(`switch:${repo.id}`)}
               onChange={(event) => onSetBackupEnabled(repo, event.target.checked)} />
             <span>{t("backupAllowed")}</span>
           </label>
@@ -3542,11 +3511,9 @@ function Inspector({
         </>}
 
         <Detail label={t("lastBackupSha")} value={displayValue(repo.lastBackupSha, language)} mono />
-        <Detail label={t("remoteSha")} value={displayValue(repo.remoteSha, language)} mono />
-        <Detail label={t("checkStatusLabel")} value={<Tag value={repo.checkStatus || "unknown"} language={language} />} />
         <Detail
           label={t("backupStatus")}
-          value={<Tag value={repo.backupEnabled ? repo.backupStatus : "backup-excluded"} language={language} />}
+          value={<RepositoryBackupTag repo={repo} language={language} />}
         />
         <Detail label={t("backupPath")} value={displayValue(repo.backupPath, language)} />
         <Detail label={t("snapshotTime")} value={displayValue(repo.snapshotTime, language)} />
@@ -3564,7 +3531,7 @@ function Inspector({
             ))}
           </div>
         ) : (
-          <p className="empty-note">{t("noSkillsFound")}</p>
+          <p className="empty-note">{t(repo.scanPending ? "indexNotReady" : "noSkillsFound")}</p>
         )}
         <Button variant="wide" onClick={() => setActiveTab("skills")}>
           {t("openSkillsManager")}
@@ -3606,7 +3573,7 @@ function Inspector({
             ))}
           </div>
         ) : (
-          <p className="empty-note">{t("noPluginsFound")}</p>
+          <p className="empty-note">{t(repo.scanPending ? "indexNotReady" : "noPluginsFound")}</p>
         )}
         <Button variant="wide" onClick={() => setActiveTab("plugins")}>
           {t("openPluginsManager")}
@@ -3648,40 +3615,6 @@ function Inspector({
         )}
       </Section>
     </aside>
-  );
-}
-
-type SectionProps = {
-  title: ReactNode;
-  children: ReactNode;
-};
-
-function Section({ title, children }: SectionProps) {
-  return (
-    <section className="inspector-section">
-      <h3>{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-type DetailProps = {
-  label: ReactNode;
-  value: ReactNode;
-  mono?: boolean;
-  link?: boolean;
-};
-
-function Detail({ label, value, mono, link }: DetailProps) {
-  return (
-    <div className="detail-row">
-      <span>{label}</span>
-      {typeof value === "string" ? (
-        <strong className={mono ? "mono" : ""}>{link ? <a href="#source">{value}</a> : value}</strong>
-      ) : (
-        <strong>{value}</strong>
-      )}
-    </div>
   );
 }
 
@@ -3774,7 +3707,7 @@ export function SkillsView({
   }
 
   function jumpToRepo(skill: UiSkill) {
-    const repo = repositories.find((item) => displayRepoName(item.name, language) === displayRepoName(skill.repo, language));
+    const repo = repositories.find(item => item.id === skillRepoId(skill));
     if (repo) {
       setSelectedRepoId(repo.id);
       setInspectorRepoId(repo.id);
@@ -4002,9 +3935,7 @@ function SkillInspector({
     setNoteDraft(activeDetail.note || "");
   }, [activeDetail.id, activeDetail.note]);
   function jumpToRepo() {
-    const repo = repositories.find(
-      (item) => displayRepoName(item.name, language) === displayRepoName(skill.repo, language),
-    );
+    const repo = repositories.find(item => item.id === skillRepoId(skill));
     if (repo) {
       setSelectedRepoId(repo.id);
       setInspectorRepoId(repo.id);
@@ -4623,6 +4554,7 @@ function AddRepoModal({ newRepo, setNewRepo, onClose, onConfirm, loading, t }: A
         {t("ref")}
         <input
           onChange={(event) => setNewRepo({ ...newRepo, ref: event.target.value })}
+          placeholder={t("defaultBranch")}
           value={newRepo.ref}
         />
       </label>

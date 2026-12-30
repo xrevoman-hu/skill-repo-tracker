@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { DemoAppService, TauriAppService } from "./appService";
 import type { AppService, WorkspaceSnapshot } from "./appService";
-import type { UiTask } from "./api";
+import { api, type UiTask } from "./api";
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
@@ -25,9 +25,30 @@ describe("application bootstrap", () => {
     vi.restoreAllMocks();
   });
 
+  it("adds a catalog repository without pinning a stale cached default", async () => {
+    const user = userEvent.setup();
+    const demo = new DemoAppService();
+    const base = await demo.bootstrap();
+    const entry = { ...base.githubRepositories[0], defaultBranch: "master", trackedRepoId: null };
+    const service = new TauriAppService();
+    vi.spyOn(service, "bootstrap").mockResolvedValue({ ...base, githubRepositories: [entry] });
+    const add = vi.spyOn(api, "addRepositoryFromGithub").mockResolvedValue([]);
+    vi.spyOn(api, "listSkills").mockResolvedValue([]);
+    vi.spyOn(api, "listPlugins").mockResolvedValue([]);
+    vi.spyOn(api, "listTasks").mockResolvedValue([]);
+    vi.spyOn(api, "listGithubRepositoryCatalog").mockResolvedValue([{ ...entry, trackedRepoId: "current" }]);
+    window.history.replaceState(null, "", "/?tab=github&lang=zh");
+    render(<App appService={service} />);
+    await user.click(await screen.findByRole("button", { name: "追踪" }));
+    expect(add).toHaveBeenCalledWith(entry.accountId, entry.owner, entry.repo);
+    expect(await screen.findByRole("button", { name: "取消追踪" })).toBeInTheDocument();
+  });
+
   it("fails closed when one persisted desktop domain cannot be loaded", async () => {
     const listPlugins = vi.fn().mockRejectedValue(new Error("plugin bootstrap failed"));
     const service = new TauriAppService({
+      scanRepositoryContents: vi.fn(),
+      switchRepositoryBranch: vi.fn(),
       checkRepositories: vi.fn().mockResolvedValue([]),
       updateRepositoryBackupEnabled: vi.fn(),
       backupRepositories: vi.fn().mockResolvedValue([]),
@@ -108,6 +129,8 @@ describe("application bootstrap", () => {
         appMetadata: null,
       }),
       refreshWorkspace: vi.fn(),
+      scanRepositoryContents: vi.fn(),
+      switchRepositoryBranch: vi.fn(),
       checkRepositories: vi.fn(),
       updateRepositoryBackupEnabled: vi.fn(),
       backupRepositories: vi.fn(),
@@ -160,6 +183,8 @@ describe("application bootstrap", () => {
         },
       }),
       refreshWorkspace: vi.fn(),
+      scanRepositoryContents: vi.fn(),
+      switchRepositoryBranch: vi.fn(),
       checkRepositories: vi.fn(),
       updateRepositoryBackupEnabled: vi.fn(),
       backupRepositories: vi.fn(),
