@@ -87,7 +87,7 @@ fn call_at(address: ipc::LocalAddress, name: &str, args: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Read, Write};
 
     struct StopOnDrop<'a>(&'a AtomicBool);
     impl Drop for StopOnDrop<'_> {
@@ -147,7 +147,9 @@ mod tests {
             let stop = StopOnDrop(&active);
             let mut malformed = address().connect_host().unwrap();
             malformed.write_all(b"invalid\n").unwrap();
-            assert_eq!(ipc::read_ipc(&mut malformed, ipc::FRAME_LIMIT), Ok(None));
+            // connect_host already set the timeout. After a fast close macOS rejects
+            // resetting it, so check for EOF directly and fail on any response byte.
+            assert_eq!(malformed.read(&mut [0]).unwrap(), 0);
             assert_error(
                 call_at(
                     address(),
