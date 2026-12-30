@@ -11,7 +11,7 @@ npm run verify
 ```
 
 不要在文档或 PR 中复制一套可分叉的子命令。`CI / verify` 在确定性入口后追加 E2E；
-MSRV 1.89.0、coverage、网络审计、性能与 Release 是独立 CI lane，见
+MSRV 1.89.0、coverage、网络审计、性能与发布实物分开验证，见
 `docs/rules/testing-release.md`。默认 Rust 是 1.95.0；
 固定 nightly 只用于 LLVM branch coverage，不参与产品构建。
 
@@ -23,9 +23,10 @@ MSRV 1.89.0、coverage、网络审计、性能与 Release 是独立 CI lane，�
 
 - 开发分支只保留在本地；远端只保留 `main`。提交前完成变更审查与本地验证，仅允许
   main 快进推送；不 force-push、不删除 main、不临时恢复远端开发分支。
-- 服务端不再要求 PR 或合并前检查；失败代码可能先进入 main。推送后必须等待同一 SHA
-  最新 `CI` run 的最新 attempt 中 `baseline`、`verify`、`coverage`、`msrv` 全部成功，
-  才能发布。失败时停止发布，以新提交修复，不能用旧绿灯或改写历史掩盖失败。
+- 服务端不再要求 PR 或合并前检查，失败代码可能先进入 main。按
+  [ADR 0022](docs/adr/0022-local-release-verification.md)，正式发布经明确授权后在开发机执行
+  [发布前验收和发布后下载复验](docs/rules/testing-release.md#发布)。不使用 GitHub Release gate
+  或 Environment 审批，不等当前提交的 CI。独立报告云端结果，真实缺陷用新提交修复。
 - `node scripts/main-push-evidence.mjs local-baseline` 只读解析远端 main 与最近完整成功祖先 V；
   对已提交来源执行验证时，将返回的同一 `validatedBase` 传给 `VERIFY_BASE_REF`、
   `ARCHITECTURE_BASE_REF`、`COVERAGE_BASE_REF`，覆盖 V 以来全部变化，不能选择最近红灯提交。

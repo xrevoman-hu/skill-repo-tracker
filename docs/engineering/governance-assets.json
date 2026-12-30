@@ -119,6 +119,27 @@
   ],
   "assets": [
     {
+      "id": "adr-0022-local-release",
+      "kind": "decision",
+      "path": "docs/adr/0022-local-release-verification.md",
+      "status": "active",
+      "checksum": "sha256:90506f4531da87ecdafc521a66c2bf332cd8151ade8f684d1ae2f7bdfd11c676",
+      "principles": [2, 4, 6, 7],
+      "reviewOnChange": [
+        "scripts/main-push-evidence.mjs", "scripts/release-source-policy.mjs",
+        "scripts/release-verify.mjs", "docs/rules/testing-release.md",
+        "docs/engineering/github-governance.md", "docs/macos-release-checklist.md"
+      ],
+      "enforcement": {
+        "mode": "mixed",
+        "gates": ["verify", "release"],
+        "evidence": [
+          { "path": "scripts/__tests__/main-push-evidence.test.mjs", "selector": "local release verifies official main and cumulative ancestry without querying HEAD jobs" },
+          { "path": "scripts/__tests__/release-verify.test.mjs", "selector": "release phases call the source and metadata validators at their acceptance boundaries" }
+        ]
+      }
+    },
+    {
       "id": "adr-0021-remote-checks",
       "kind": "decision",
       "path": "docs/adr/0021-remote-checks.md",
@@ -2028,8 +2049,9 @@
       "status": "active",
       "principles": [2, 3, 4, 6, 7],
       "rule": "rule-testing-release",
-      "decisions": ["adr-0008-executable-governance"],
+      "decisions": ["adr-0008-executable-governance", "adr-0022-local-release"],
       "protectedPaths": [
+        "scripts/main-push-evidence.mjs",
         "scripts/release-verify.mjs",
         "scripts/release-source-policy.mjs",
         "scripts/credential-native-build.mjs",

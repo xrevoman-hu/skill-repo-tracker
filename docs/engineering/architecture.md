@@ -98,6 +98,8 @@ exception 公开记录；exception 必须对应真实 import，依赖消失后�
 
 - 数据库变更遵循追加式 `schema_migrations`，发布过的迁移不得重写。
 - 文件替换必须在同一文件系统内临时写入、校验、原子替换；失败不得暴露半成品。
+- 检测只查远端元数据，扫描和备份各自下载并单独记版本。分支切换保留旧快照，见 [ADR 0021](../adr/0021-remote-checks.md)。
+- 整仓 ZIP 分块写入同目录临时文件，累计字节和 SHA-256。复核资格和文件身份后同步、独占发布并在事务内登记。扫描和技能获取仍在内存解析 ZIP。见[下载时限](../rules/permissions.md)和[文件规则](../rules/sync-filesystem.md)。
 - 任务采用 single-flight + generation：同一资源只允许一个有效执行者，晚回流的旧
   generation 不得覆盖新结果。
 - 调度仅在应用前台存活；任务完成后才计算下一次触发，慢任务不会跨间隔重入。
@@ -136,7 +138,5 @@ active replacement 必须覆盖旧步骤全部能力；现有 constitution capab
 command/args，不能由新步骤只靠自报字符串冒充。历史 retired step 作为 append-only tombstone
 保留，不能靠多次提交静默移除一类验证。ADR 0014 的 main-only 政策削减只授权精确四实体、
 五处关系，须经两个真实成功 main 推送；它不放宽其他生命周期或数值预算。
-`CI / verify` 随后追加 Playwright E2E。
-Coverage、MSRV、网络安全审计、性能门和发布实物验证是独立 lane；一个 lane 的绿色不能
-代替另一个。发布流程
-详见 `docs/rules/testing-release.md`。
+`CI / verify` 追加 Playwright E2E。Coverage、MSRV、审计、性能和发布实物各自验收。
+按 [ADR 0022](../adr/0022-local-release-verification.md) 在开发机完成[发布前检查和下载复验](../rules/testing-release.md#发布)。

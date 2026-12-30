@@ -12,7 +12,9 @@ CONTRIBUTING.md、SECURITY.md、docs/engineering/architecture.md与owning Rules�
 testing-release Rule提供唯一验收入口与发布边界。不复制第二套脚本，不引入通用自治发布。
 
 初评每份各2例，随后扩充并重跑为每份有/无Skill各5例；均为只读代理输出。
-用户委托独立代理盲审后确认继续，不是用户逐页盲审；最终结果与失败回归见reports。
+用户委托独立代理盲审后确认继续，不是用户逐页盲审。reports 保留当时的结果与失败回归。
+历史报告与合成输入中的 Environment 审批仅反映旧流程。本机两阶段流程以当前
+testing-release Rule 为准，历史评测未覆盖本次指令变更。
 missing evidence: 目标客户端原生权限强制、完整token遥测、实际修复及发布执行评测。
 评测输入是合成案例；input_files 标注 file-backed fixture，仅作评测回放，不能借此改写
 产品published fixtures。trust report与reports/output_quality_scorecard.md分别保存供应链

@@ -18,9 +18,11 @@
 ## 1. 授权与来源
 
 - 只有用户明确要求发布时才进入正式发布；普通 push 不发布。
-- 发布必须来自最终干净 `main`，治理迁移已完成阶段 B，且该 SHA 最新 CI attempt 的
-  baseline/verify/coverage/msrv 均成功；tag 为 annotated tag。
-- GitHub `release` Environment 必须人工批准；上传结果不明时先查询，禁止盲目重试。
+- 发布必须来自最终干净 `main`，治理迁移已完成阶段 B。核对官方 main 和累计基线，
+  本机验收通过后创建 annotated tag。
+- 按 [ADR 0022](adr/0022-local-release-verification.md) 在开发机执行两个阶段。
+  不触发 GitHub Release gate 或 Environment 审批，不等当前提交的 CI，不为发布重跑云端任务。
+  CI 与审计另记。上传结果不明时先查询，禁止盲目重试。
 
 ## 2. 本地实物验收
 
@@ -51,7 +53,7 @@
 - Windows 保持 **BLOCKED**，单独列明恢复、权限和文件消费缺口。公开产物不附本机资料、
   客户端配置、凭据备份、真实账号、日志或未脱敏截图。
 
-## 3. 远端实物验收
+## 3. 本机下载远端实物验收
 
 - 证明 `HEAD == origin/main == annotated tag commit == manifest.commit`。
 - Release 必须 final，标题与 tracked `docs/releases/vX.Y.Z.md` 正文精确一致。

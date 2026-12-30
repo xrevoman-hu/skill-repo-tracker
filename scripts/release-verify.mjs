@@ -34,7 +34,7 @@ import {
   remoteVerifierTagRef,
   validateFinalReleaseMetadata,
   validateLocalReleaseSource,
-  requireSuccessfulMainHead,
+  resolveReleaseMain,
 } from "./release-source-policy.mjs";
 import { installCredentialNativeLicense, prepareCredentialNative, verifyCredentialNativeLicense } from "./credential-native-build.mjs";
 import { nativeLinkEnvironment } from "./credential-native-environment.mjs";
@@ -723,7 +723,7 @@ function remotePhase(version, manifest) {
   }
   validateRemoteCommit({ expectedCommit: manifest.commit, releaseCommit: head });
   if (tagType !== "tag") throw new Error(`remote v${version} is not an annotated tag`);
-  requireSuccessfulMainHead({ root: ROOT });
+  resolveReleaseMain({ root: ROOT });
 
   const release = JSON.parse(
     run(

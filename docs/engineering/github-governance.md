@@ -2,15 +2,16 @@
 
 本文定义 main-only 目标合同，实际是否启用以只读远端检查和执行记录为准。
 仓库文件已修改不等于服务器规则已迁移。决策与精确退休范围见
-[ADR 0014](../adr/0014-main-only-governance.md)。
+[ADR 0014](../adr/0014-main-only-governance.md)，发布前置条件按
+[ADR 0022](../adr/0022-local-release-verification.md) 更新。
 
 ## 推送与发布边界
 
 开发分支仅存在于本地；远端默认分支必须为 `main`，最终只保留这一分支。
 先审查与本地验证，再快进推送 main；不强推、不删除 main、不创建临时远端分支。
 服务器移除 PR 必经与合并前 required checks，因此失败代码可能先进入 main。
-普通 push 永不发布；Release 必须等待同一 SHA 最新 CI run 的最新 attempt 中
-`baseline`、`verify`、`coverage`、`msrv` 四个 job 全部成功，再通过既有 local/remote 实物门禁。
+普通 push 永不发布。授权发布时在开发机运行 [local 和 remote 两阶段](../rules/testing-release.md#发布)，
+不发起 GitHub Release gate，也不等待当前提交的 CI。CI 和安全审计独立报告。
 
 同仓库脚本与 workflow 可以同时改变，main-only CI 不能充当独立信任根。人工策略审查、
 精确合同、累计基线、禁止历史改写和发布门禁分别承担有限保护，不宣称恢复 PR 的前置拦截。
@@ -30,7 +31,8 @@ catalog、ADR 摘要和分页任一无法核验则失败。搜索最多 1,000 �
 
 本地 `node scripts/main-push-evidence.mjs local-baseline` 返回同一算法的基线与远端 head，
 仅用于准备验证环境，不自动推送。Release 在构建前、manifest 生成前、remote phase 开始
-分别复核最终阶段、来源 SHA 与最新四 job 结果；阶段 A 不得发布。
+分别复核最终阶段和官方 main 的 SHA。从发布提交的父提交向前选择 V，跳过排队、取消或失败的
+祖先，覆盖它们的变更。三个阶段均不查询发布提交自身的 CI 结果。阶段 A 不得发布。
 
 表面积历史单独按 V→HEAD 的真实逐提交边验证 active→retiring→删除，再验证工作树末边；
 拒绝浅克隆、merge、缺对象、超过 1,000 条边与非法中间状态。历史只读取固定
@@ -49,7 +51,7 @@ coverage 继续用同一个 V 累计比较。
 3. B：以成功 A 为累计基线，四实体转永久 retired tombstone，仅应用计划声明的五处精确
    关系删除；删除失效 PR workflow/template 和入口。Accepted ADR 原文不变；仍被 ADR
    selector 引用的 pr-evidence.mjs 及真实回归保留，不再作为活动 CI 审批门禁。
-4. B 本地验证、main 快进和同提交完整 CI 成功后，才进入正式发布。
+4. 迁移当时以 B 的本地验证、main 快进和同提交完整 CI 成功作为完成标志。此后发布按 ADR 0022。
 
 计划、bootstrap 和决策摘要不可重写；非计划字段继续遵守原生命周期合同。失败则停止
 发布并向前修复，不回写历史 ADR、tag 或整个 catalog。
@@ -67,11 +69,10 @@ SHA 建立可验证恢复载体。旧分支不自动合并；删除前核对当�
 Dependabot 三类版本更新限额为零，security updates 关闭，alerts 开启；保留 dependency
 graph、现有 secret scanning/push protection、Security audit 与 Weekly resilience。
 关闭自动修复 PR 不代表漏洞解决，后续修复从本地走同一流程。
-release Environment 唯一 required reviewer 仍为 xrevoman-hu，can_admins_bypass=false；
-两个发布 phase 的人工审批不因 main-only 而取消。
-
-当前[正式发布工作流](../../.github/workflows/release-gate.yml)仍将人工批准和 macOS 验证绑定在同一个作业中。
-[拆分审批与验证的候选模板](release-template/README.md)仅供测试，尚未启用。
+保留 release Environment 的唯一 required reviewer xrevoman-hu 和 can_admins_bypass=false。
+[原手动工作流](../../.github/workflows/release-gate.yml) 和
+[拆分审批与验证的模板](release-template/README.md) 均不用于正式发布。
+不更改服务端审批或分支保护设置。开发机直接核对官方仓库、附注标签、Release 和公开下载。
 
 ## 工作流与只读验收
 

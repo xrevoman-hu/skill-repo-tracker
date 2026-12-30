@@ -69,8 +69,9 @@ npm run governance:context -- --base-ref origin/main
 
 ## main-only 的信任边界
 
-ADR 0014 明确退出 PR 前置门禁与 fresh-label 审查：本地审查/验证后快进 main，
-同 SHA 最新 CI attempt 的 baseline/verify/coverage/msrv 成功后才允许发布。
+ADR 0014 明确退出 PR 前置门禁与 fresh-label 审查，本地审查和验证后快进 main。
+[ADR 0022](../adr/0022-local-release-verification.md) 将正式发布验收放在开发机执行。
+四项 CI 同轮成功仍用于选取历史基线，发版不等当前提交的 CI，也不调用 GitHub Release gate。
 失败代码可能先进入 main；同仓库脚本和 workflow 不是独立信任根。
 完整累计基线、只读 API 分页、精确远端规则及两阶段真实推送见 github-governance.md。
 旧 Accepted ADR 不改写；仍被引用的历史回归保留，不作为活动 PR gate。

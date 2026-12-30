@@ -181,7 +181,17 @@ export function resolveLocalMainBaseline({ root = ROOT, repository, git = create
     event: { repository: { full_name: name }, ref: "refs/heads/main", after: head, before: requireSha(remote.object.sha) } });
 }
 
-export function requireSuccessfulMainHead({ root = ROOT, repository, git = createMainGit(root), reader } = {}) {
+// Both release phases use CI only to select a proven ancestor, never to approve HEAD.
+export function resolveReleaseMain(options = {}) {
+  return inspectOfficialMain(options, false);
+}
+
+// Retained for the separate, inactive approval template.
+export function requireSuccessfulMainHead(options = {}) {
+  return inspectOfficialMain(options, true);
+}
+
+function inspectOfficialMain({ root = ROOT, repository, git = createMainGit(root), reader }, requireHeadRun) {
   const name = localRepository(repository);
   const head = git.head();
   if (checkedPlan(git, head).phase !== "retired") throw new Error("release requires the final retired main-only phase");
@@ -195,13 +205,13 @@ export function requireSuccessfulMainHead({ root = ROOT, repository, git = creat
   if (parents.length !== 1) throw new Error("release HEAD must have one strict parent");
   const baseline = resolveBaseline({ head, repository: name, git, evidence,
     event: { repository: { full_name: name }, ref: "refs/heads/main", after: head, before: parents[0] } });
-  const result = evidence.inspect(head);
-  if (!result.successful) throw new Error(`final main CI is not successful: ${result.reason}`);
+  const result = requireHeadRun ? evidence.inspect(head) : undefined;
+  if (result && !result.successful) throw new Error(`final main CI is not successful: ${result.reason}`);
   const finalMain = api.get(`repos/${name}/git/ref/heads/main`);
   if (finalMain?.ref !== "refs/heads/main" || finalMain.object?.type !== "commit" || finalMain.object.sha !== head) {
     throw new Error("official main changed during release evidence inspection");
   }
-  return { ...baseline, headRunId: result.runId, headAttempt: result.attempt };
+  return result ? { ...baseline, headRunId: result.runId, headAttempt: result.attempt } : baseline;
 }
 
 export function mainBaselineEnvironment({ validatedBase }) {

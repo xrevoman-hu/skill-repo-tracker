@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createMainEvidence, resolveBaseline, requireSuccessfulMainHead, mainBaselineEnvironment,
-  resolveLocalMainBaseline } from "../main-push-evidence.mjs";
+  resolveLocalMainBaseline, resolveReleaseMain } from "../main-push-evidence.mjs";
 import { createGitHubReader, parseGitHubResponse } from "../main-push-github.mjs";
 import { ADR_BYTES, REPOSITORY, WORKFLOW, sha, runFixture, jobsFixture, gitFixture, catalogFixture } from "./main-push-fixtures.mjs";
 
@@ -106,6 +106,28 @@ test("bootstrap plans and accepted decision bytes cannot be silently changed", (
   assert.throws(() => baseline({ git: bytes }), /decision bytes/);
   const missing = gitFixture(); missing.catalogs.delete(sha("a"));
   assert.throws(() => baseline({ git: missing }), /missing catalog/);
+});
+
+test("local release verifies official main and cumulative ancestry without querying HEAD jobs", () => {
+  const head = sha("d"), parent = sha("c"), base = sha("b");
+  const git = gitFixture({ phase: "retired" });
+  const runs = [runFixture(1, parent, { conclusion: "cancelled" }), runFixture(2, base)];
+  const request = requestFixture({ runs, remoteHead: head, onList: (_count, queried) => {
+    assert.notEqual(queried, head);
+  } });
+  const result = resolveReleaseMain({ git, reader: createGitHubReader({ request }) });
+  assert.equal(result.validatedBase, base);
+  assert.equal(result.head, head);
+  assert.equal(result.headRunId, undefined);
+  assert.throws(() => resolveReleaseMain({ git: gitFixture() }), /final retired/);
+  assert.throws(() => resolveReleaseMain({ git, repository: "fork/project" }), /override/);
+  let reads = 0;
+  const reader = createGitHubReader({ request: (endpoint) => {
+    const response = request(endpoint);
+    if (endpoint.endsWith("/git/ref/heads/main") && ++reads === 2) response.body.object.sha = sha("e");
+    return response;
+  } });
+  assert.throws(() => resolveReleaseMain({ git, reader }), /main changed/);
 });
 
 test("release rejects retiring policy and never uses its own successful HEAD as baseline", () => {

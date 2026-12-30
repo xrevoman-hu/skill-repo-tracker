@@ -1,8 +1,9 @@
-# 发布审批拆分模板（待启用）
+# 发布审批拆分模板（未启用）
 
 [候选工作流](release-gate.yml)仅供本地测试和后续独立环境演练。它位于 GitHub Actions 工作流目录之外。
-[正式工作流](../../../.github/workflows/release-gate.yml)仍使用单个受保护的 macOS 作业，现有审批和验证方式不变。
-下文描述候选流程，**禁止用于当前正式发布或旧运行**。
+根据 [ADR 0022](../../adr/0022-local-release-verification.md)，从 v2.1.1 起正式发布仅由开发机验收。
+[原手动工作流](../../../.github/workflows/release-gate.yml) 和本模板都不参与。下文仅记录模板设计，
+**禁止用于当前正式发布或旧运行**。
 
 ## 发布审批与重试
 

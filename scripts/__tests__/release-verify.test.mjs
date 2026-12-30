@@ -604,7 +604,11 @@ test("release phases call the source and metadata validators at their acceptance
   assert.match(localPhase, /run\("npm", \["run", "coverage:check"\], baselineOptions\)/);
 
   const remotePhase = source.slice(source.indexOf("function remotePhase(version, manifest)"));
-  assert.ok(remotePhase.indexOf("requireSuccessfulMainHead({ root: ROOT })") < remotePhase.indexOf('"release",'));
+  const sourceCheck = remotePhase.indexOf("resolveReleaseMain({ root: ROOT })");
+  assert.ok(sourceCheck >= 0 && sourceCheck < remotePhase.indexOf('"release",'));
+  const policy = readFileSync(new URL("../release-source-policy.mjs", import.meta.url), "utf8");
+  assert.match(policy, /mainBaselineEnvironment\(resolveReleaseMain\(\{ root \}\)\)/);
+  assert.doesNotMatch(source + policy, /requireSuccessfulMainHead/);
   assert.equal(remotePhase.match(/validateFinalReleaseMetadata\(release, version,/g)?.length, 1);
   assert.ok(
     remotePhase.indexOf("validateFinalReleaseMetadata(release, version,") <

@@ -88,8 +88,8 @@ test/suite callback 禁止 generator/async-generator，第三参数只允许 num
   覆盖检测、备份、新增远端仓库、取消本地目录选择、retry 晚回流、设置回灌、GitHub 429
   恢复及 Prompt 创建/tag/search/ZIP 导入导出；不得用无动作按钮或任意 sleep 制造假绿。
 - main-only：CI 仅响应 main push；baseline job 只读选择最近成功祖先 V，verify/coverage/msrv
-  复核并共用 V 的三个 BASE_REF。最新 run 的最新 attempt 四 job 全部成功才能发布；失败提交
-  不能截断累计 diff。bootstrap S、schema 2 精确退休与两次真实推送按 ADR 0014。
+  复核并共用 V 的三个 BASE_REF。只有最新 run 的最新 attempt 四项全部成功才可推进 V，
+  失败提交不能截断累计 diff。bootstrap S、schema 2 精确退休与两次真实推送按 ADR 0014。
   A 保留旧 PR/Trusted 执行证据且禁止发布；B 才退休。Accepted ADR 原文和仍引用的历史测试
   不改写。服务器移除 PR/check 前置拦截后，失败代码可能先进入 main；不声称保护等价。
 - MSRV：CI 用 Rust 1.89.0 `cargo check --locked`，与修复后的 rusqlite 0.41 最低要求一致（ADR 0016）。
@@ -106,7 +106,14 @@ test/suite callback 禁止 generator/async-generator，第三参数只允许 num
 
 ## 发布
 
-普通 push 永不发布。唯一接口是：
+普通 push 永不发布。自 v2.1.1 起按 [ADR 0022](../adr/0022-local-release-verification.md)
+长期执行本机发布。只有明确授权才能推送正式标签、创建 Release 和上传 DMG。
+不触发、不等待、不重跑 GitHub Release gate，不申请 Environment 审批。普通 CI 与审计独立
+报告，不为发布等候或重跑。已知实际失败须排查，不能把排队或取消写成通过。
+
+两阶段都在 Apple Silicon 开发机运行。先执行 local，验收通过后给同一提交打 annotated tag，
+创建正式 GitHub Release，只上传本次生成的 DMG，再用对应的清单执行 remote 下载复验。
+唯一接口如下。
 
 ```bash
 npm run release:verify -- --lane adhoc --version X.Y.Z --phase local
@@ -120,43 +127,30 @@ npm run release:verify -- --lane adhoc --version X.Y.Z --phase local
 )
 ```
 
-本地 phase 在任何远端访问及构建之前，先用远端 metadata 校验共用的披露规则检查
-`docs/releases/vX.Y.Z.md`；缺失说明或必需披露即停止。日常 `npm run verify` 同时检查当前
-应用版本对应的说明，不改写已发布版本的历史说明。
-随后确认政策已完成阶段 B，并校验同一 SHA 最新 CI attempt 的四个 job 全部成功；
-随后从固定的官方 GitHub Git URL 以隔离、精确 refspec 获取最新 `origin/main`，确认 `HEAD` 与其完全一致且
-远端尚不存在本次版本 tag；在生成 manifest 前还要重新执行同一检查，防止验证期间远端
-状态漂移；同时重新核对最新 CI。remote phase 开始也复核阶段与同提交 CI。
-三个 BASE_REF 都绑定同一成功祖先 V，不能以 HEAD 充当基线。随后跑全部门禁和性能测试，再构建 `.app`/DMG。
-签名前附带 `LICENSE.sqlcipher`；挂载纯读核验固定摘要并拒绝软链。
-ad-hoc 顺序固定为：完整
-签名 `.app` -> 把该 App 单独复制到临时 staging -> 从 staging 重新封装 DMG -> 签名 DMG
--> 只读挂载复验。staging 顶层只能有正式 App；挂载顶层只允许正式 App、指向
-`/Applications` 的精确软链和 Finder 的 `.DS_Store`，出现其他文件即失败。local phase 在
-生成清单前再次检查工作树干净，然后输出 SHA-256，并在 DMG 旁通过单次目录 rename 原子
-发布不可变的 `Skill Repo Tracker_X.Y.Z_aarch64.release-<MANIFEST-ID>/` generation 目录。
-目录权限为 `0700`，只包含权限均为 `0600` 的 `manifest.json`、`manifest.token`；不得把
-token 内容打印到终端或 CI 日志。同名 generation 只有在目录结构、权限与内容完全一致时
-才可复用，否则必须 fail closed，不得原地改写。token 是把操作者交接的
-version/commit/name/bytes/SHA 字段放在同一载体中的 unsigned artifact-field carrier，
-避免逐字段混用；它不是凭据，没有签名，不能证明是谁生成，也不能单独证明 local gate
-确实执行过。generation 目录及其文件不得上传为 Release 资产或写入 Release notes。远端
-phase 必须从该目录内 `0600` 的 `manifest.token` 读取并显式接收 token，再独立核对
-main/tag/Release/digest 并下载复验，且 release refs、下载实物和服务端元数据必须与
-manifest 字段一致；
-GitHub API、Release 查询/下载与 tag 抓取绑定同一官方仓库，不接受 `GH_REPO`/`GH_HOST`
-替换来源；官方 main SHA 在发布证据查询前后核对。GitHub Release 标题必须精确为 `Skill Repo Tracker vX.Y.Z`，正文须与 tracked
-`docs/releases/vX.Y.Z.md` 规范化后完全相同，并保留中英文 ad-hoc/首次打开披露；不能只核对
-tag 和资产。上传结果不明时先查询，禁止盲目重试。
-远端 phase 获取 refs 时必须使用 `git fetch --no-tags`，并把正式远端 tag 非强制地拉到
-verifier 自有的 `refs/tags/_srt-release-remote/vX.Y.Z`；后续 annotated type 与 peel
-检查只读取该隔离 ref，不读取 `actions/checkout` 可能在正式本地 `vX.Y.Z` 上创建的
-lightweight tag。隔离 ref 必须仍在 `refs/tags/` 下且 refspec 不得加 `+`：不能改放
-`refs/remotes/` 或任意自定义 namespace，因为 Git 对 `refs/{tags,heads}/*` 之外的 fetch
-更新不提供同等的 tag 不可改写拒绝语义，远端 tag object 被改写时验证器必须 fail closed。
-GitHub `Release gate` workflow 在 GitHub 当前明确为 Apple Silicon 的 `macos-15` hosted runner 上运行 local/remote
-phase，并绑定 `release` Environment 人工批准；开发机也必须是 Apple Silicon 才能运行
-local phase 的 arm64 实物校验。云端 local gate 不上传或导出 token artifact；供正式发布
-交接的 token 只能来自最终干净 `main` 上本地 local phase 原子发布的 generation 目录。
+local 在访问远端或构建前先核对 `docs/releases/vX.Y.Z.md` 的中英文 ad-hoc 和首次打开披露，
+缺失即停。日常 `npm run verify` 同样检查当前版本，保留历史版本说明。
+以精确 refspec 从固定官方 Git URL 获取 `origin/main`，确认干净 HEAD 与其一致且远端无目标 tag。
+构建前、生成清单前和 remote 开始时均复核阶段 B、官方 main 与累计基线。仅查祖先 CI，
+三个 BASE_REF 共用成功祖先 V，不得用 HEAD。执行 verify、coverage、E2E、MSRV、性能检查后构建。
+签名前附带 `LICENSE.sqlcipher`，只读挂载时核验固定摘要并拒绝软链。
+
+完整签名 App 后单独复制到空 staging，重封 DMG 并签名。只读挂载顶层仅允许正式 App、
+精确指向 `/Applications` 的软链及 Finder 的 `.DS_Store`。生成清单前复核工作树干净，
+输出 SHA-256，在 DMG 旁用单次目录 rename 原子生成不可变目录
+`Skill Repo Tracker_X.Y.Z_aarch64.release-<MANIFEST-ID>/`。
+目录权限 `0700`，仅含 `0600` 的 `manifest.json` 与 `manifest.token`。
+同名目录的结构、权限、内容须完全一致才可复用，不得改写、上传或写入 Release notes。
+token 无签名，只传递 version/commit/name/bytes/SHA，不能证明来源或执行结果，禁止打印。
+remote 只从最终干净 main 本机生成的该目录读取 token，显式传入并独立下载复验。
+main、tag、Release、服务端元数据和下载实物必须与清单一致。
+
+GitHub API、Release 查询与下载、tag 抓取绑定同一官方仓库，不接受 `GH_REPO`/`GH_HOST`
+替换。查询前后核对官方 main SHA。正式 Release 标题必须为 `Skill Repo Tracker vX.Y.Z`，
+正文与 tracked `docs/releases/vX.Y.Z.md` 规范化后完全相同。上传结果不明先查询，禁止盲目重试。
+remote 用 `git fetch --no-tags` 将正式远端 tag 非强制抓取到隔离的
+`refs/tags/_srt-release-remote/vX.Y.Z`，只对该 ref 检查 annotated 类型和 peel。
+不信任 checkout 可能创建的同名 lightweight tag。refspec 禁止加 `+` 或改存到
+`refs/tags/` 之外，确保 Git 拒绝已存在的 tag 对象被改写。保留原手动工作流和权限设置。
+本机 remote 验收仅证明线上实物，不得标记云端审批通过。
 Playwright 在 CI 允许一次重试以收集 trace，但启用 `failOnFlakyTests`；首次失败、重试成功仍然
 判为失败，不能把 flaky 当成绿色证据。

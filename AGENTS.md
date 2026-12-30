@@ -20,3 +20,10 @@ Rule、ADR 与高风险 Invariant；该命令是上下文选择器，不是验�
 
 本地和 CI 的确定性验证只调用 `npm run verify`。新增生产文件、设置、命令、权限、网络
 host 或定时任务时，按上述事实源同步登记模块归属与表面积预算。
+
+## 正式发布
+
+按 [ADR 0022](docs/adr/0022-local-release-verification.md) 和
+[发布规则](docs/rules/testing-release.md#发布)，明确授权后在本机完成发布前验收和发布后下载复验。
+不触发或等待 GitHub Release gate、Environment 审批或当前提交的 CI。不为发版重跑云端任务。
+普通推送不发布。保留正式附注标签、GitHub Release 和唯一的已校验 DMG。

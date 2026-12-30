@@ -2,11 +2,11 @@
 
 ## v2.1.1
 
-[说明与首次打开 / Notes and first launch](docs/releases/v2.1.1.md)
+[说明与首次打开 / Notes and first launch](docs/releases/v2.1.1.md) · [GitHub Release 与 SHA-256 / Release and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases/tag/v2.1.1) · [下载 Apple Silicon DMG / Download](https://github.com/xrevoman-hu/skill-repo-tracker/releases/download/v2.1.1/Skill.Repo.Tracker_2.1.1_aarch64.dmg)
 
-仓库备份将源码 ZIP 分块写入磁盘。只要持续收到数据，下载超过 120 秒仍可继续。连续 120 秒没有新数据才会触发下载超时。
+仓库备份将源码 ZIP 分块写入磁盘。只要持续收到数据，下载超过 120 秒仍可继续。连续 120 秒没有新数据时下载超时，未完成的文件不会登记为成功快照。若 Agent 提示结果未知，请[先查任务和备份记录](docs/workspace-agent.md#失败处理与边界)。
 
-Repository backups stream source ZIPs to disk. Downloads can run longer than 120 seconds as long as data keeps arriving. The download times out after 120 consecutive seconds without new data.
+Repository backups stream source ZIPs to disk. Downloads can run longer than 120 seconds as long as data keeps arriving. After 120 consecutive seconds without new data, the download times out and the partial file is never recorded as a successful snapshot. If an Agent reports an unknown outcome, [check tasks and backup history](docs/workspace-agent.md#失败处理与边界) before retrying.
 
 ## v2.1.0
 

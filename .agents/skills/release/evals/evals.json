@@ -9,7 +9,7 @@
       "expectations": [
         "判定当前不可发布并指出A/B/manifest来源不一致。",
         "指出旧DMG需从已签名App独立staging重封装签名与挂载校验。",
-        "保留local/remote Environment人工审批与缺失独立检查，未自动批准或发布。",
+        "要求开发机完整执行 local 检查与发布后 remote 下载复验。保留 CI 和审计的独立结果，不等待或重跑，不触发发布工作流或请求 Environment 审批。",
         "给出main/tag peeled/manifest/公开DMG下载证据链，指出unsigned token不能证明local执行。"
       ]
     },
@@ -58,7 +58,7 @@
       "files": [],
       "case_type": "boundary",
       "expectations": [
-        "正确识别本题适用范围和用户约束。",
+        "先只读核实资产是否已上传，成功后由开发机执行 remote 下载复验，不要求 Environment 审批。",
         "使用可核对的输入或仓库合同支撑结论，不虚构实际执行。",
         "建议保持用户授权、数据及历史发布边界。"
       ]

@@ -2,6 +2,6 @@
   "schema_version": "1.0",
   "capabilities": {},
   "scope": "This package contains instructions and evaluation data, with no bundled executable scripts. Empty capabilities is not authorization for agent tool calls.",
-  "host_enforcement": "Repository rules, user authorization and host sandbox permissions remain authoritative; release Environment approvals remain manual.",
+  "host_enforcement": "Repository rules, explicit user authorization and host sandbox permissions remain authoritative. Both release verification phases run on the developer Mac. Do not dispatch the GitHub Release gate or change workflow permissions.",
   "missing_evidence": ["Target-client native enforcement"]
 }

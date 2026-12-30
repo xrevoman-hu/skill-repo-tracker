@@ -3,7 +3,7 @@
 本文介绍 macOS 凭据库和 Agent 接入方式。[验收状态](#验收状态)按应用版本和客户端分别记录。
 下载请查看 [GitHub 最新正式版](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)。
 
-升级到 2.0.0 前，请先在应用内为凭据库制作独立的加密备份，再退出应用并按[升级指南](releases/v2.0.0.md)备份其他资料。普通数据库快照、迁移包和项目 ZIP 均不含凭据库。请勿向协助升级的 Agent 提供主密码或访问码。
+升级前，请先在应用内为凭据库制作独立的加密备份，再退出应用并备份其他资料。从 1.x 升至 2.x 时请查看[升级指南](releases/v2.0.0.md)。普通数据库快照、迁移包和项目 ZIP 均不含凭据库。请勿向协助升级的 Agent 提供主密码或访问码。
 
 从 1.5.0 起，用[一个本机 MCP 服务](workspace-agent.md)接入凭据库和工作区。两项权限独立，
 开启工作区访问不会授予读凭据权限。重置访问码、加密备份和恢复入口收在凭据维护区。
@@ -138,7 +138,8 @@ The vault is a macOS feature introduced in 1.4.0. A master password protects a s
 database. An app-managed Keychain code grants configured local Agents shared read access.
 Record types cover websites, SSH, database instances, individual database accounts, email,
 TLS certificates, API tokens and generic credentials.
-Before [upgrading to 2.0.0](releases/v2.0.0.md), make a separate encrypted vault backup in the app.
+Before upgrading, make a separate encrypted vault backup in the app. Quit the app and back up your other data.
+If you are moving from 1.x to 2.x, see the [upgrade guide](releases/v2.0.0.md).
 The regular database snapshot, migration package and project ZIP exclude the vault.
 From 1.5.0 onward, configure one `skill_repo_tracker` service. Choose `vault` for 4 credential tools or `all` for
 those 4 plus 64 workspace tools. The latter works without a vault for authorized workspace operations.

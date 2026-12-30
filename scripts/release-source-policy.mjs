@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { requireSuccessfulMainHead, mainBaselineEnvironment } from "./main-push-evidence.mjs";
+import { resolveReleaseMain, mainBaselineEnvironment } from "./main-push-evidence.mjs";
 import { EXPECTED_GIT_URL } from "./main-push-github.mjs";
 
 const PRODUCT_NAME = "Skill Repo Tracker";
 
-export { requireSuccessfulMainHead };
+export { resolveReleaseMain };
 
 export function assertLocalReleaseSource(version, run, root) {
   validateReleaseNotes(readFileSync(join(root, "docs", "releases", `v${version}.md`), "utf8"));
@@ -14,7 +14,7 @@ export function assertLocalReleaseSource(version, run, root) {
   const remoteMain = run("git", ["rev-parse", "origin/main"], { capture: true }).trim();
   const remoteTagOutput = run("git", ["ls-remote", "--tags", "--refs", EXPECTED_GIT_URL, `refs/tags/v${version}`], { capture: true });
   validateLocalReleaseSource({ version, head, remoteMain, remoteTagOutput });
-  return { env: { ...process.env, ...mainBaselineEnvironment(requireSuccessfulMainHead({ root })) } };
+  return { env: { ...process.env, ...mainBaselineEnvironment(resolveReleaseMain({ root })) } };
 }
 
 function verifierRemoteTagRef(version) {

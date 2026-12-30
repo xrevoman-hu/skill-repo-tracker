@@ -6,9 +6,9 @@
 
 **[Apple Silicon DMG · 下载与 SHA-256 / Download and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [v2.1.1 说明 / Changes](docs/releases/v2.1.1.md) · [从 1.x 升级 / Upgrade from 1.x](docs/releases/v2.0.0.md)
 
-**从 1.x 升级**　如使用凭据库，先在应用内单独加密备份。退出应用和共用数据库的 MCP 服务，备份旧应用、数据库和技能目录。同机首次启动 2.0.0 会自动升级原库，无需导入或整理旧技能。回退到 1.5.0 时要同时恢复旧应用和升级前的数据库。
+**从 1.x 升级**　如使用凭据库，先在应用内单独加密备份。退出应用和共用数据库的 MCP 服务，备份旧应用、数据库和技能目录。同机首次启动 2.x 会自动升级原库，无需导入或整理旧技能。若使用 2.0.0 指南中的 Agent 提示词，请把首行目标版本改为要安装的版本。回退到 1.5.0 时要同时恢复旧应用和升级前的数据库。
 
-**Upgrading from 1.x**　If you use the vault, make an encrypted backup in the app first. Quit the app and any MCP processes sharing the database. Back up the old app, database and Skill directories. On the same Mac, 2.0.0 upgrades the database on first launch and leaves existing Skills in place. No import is needed. To return to 1.5.0, restore both the old app and its pre-upgrade database.
+**Upgrading from 1.x**　If you use the vault, make an encrypted backup in the app first. Quit the app and any MCP processes sharing the database. Back up the old app, database and Skill directories. On the same Mac, 2.x upgrades the database on first launch and leaves existing Skills in place. No import is needed. If you use the Agent prompt in the 2.0.0 guide, change the target version in the first line to the version you plan to install. To return to 1.5.0, restore both the old app and its pre-upgrade database.
 
 **[正式版下载与发布状态 / Latest public release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [版本说明 / Release notes](RELEASE_NOTES.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
 
@@ -54,9 +54,11 @@ Skill Repo Tracker 是一个 local-first macOS 桌面工具，用于追踪 GitHu
 - 手动复制到不同工具目录后，更新和删除都容易乱。
 - 覆盖前没有备份，出了问题才发现没有可追溯记录。
 
-### v2.1.0 仓库检测
+### 仓库检测、扫描与备份
 
-从 GitHub 列表添加或留空 Ref 时，应用会在旧分支失效后跟随新默认分支，并记录切换前后的分支名。手动指定 Ref 可以固定分支。检测只获取远端版本，看到「待扫描」时，按需点「扫描内容」更新技能、插件和 README。备份单独下载源码包，旧分支快照保留。
+从 GitHub 列表添加或留空 Ref 时，只要原分支仍可用，应用就继续跟踪它。检测确认原分支失效后，应用会跟随同一仓库的新默认分支，并记录切换前后的分支名。手动指定 Ref 可以固定分支。旧分支保留快照和项目引用，新分支需单独扫描和备份。
+
+检测只查询仓库信息和最新提交。看到「待扫描」时，点「扫描内容」更新技能、插件和 README 索引。备份会单独下载源码 ZIP，跳过关闭备份、检测失败和已归档的仓库。通过 Agent 备份大仓库时，若客户端提示结果未知，请[先查任务和备份记录](docs/workspace-agent.md#失败处理与边界)，避免重复提交。
 
 ### 技能快速上手
 
@@ -112,7 +114,7 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 - **安全安装和更新**：更新 Skill 前会检查本地内容是否被改过，避免静默覆盖你的修改。
 - **技能按需使用**。逐项链接到 Codex 或 Claude Code，也可以直接把追踪到的技能加入项目文件夹。
 - **撤回复制副本**。对使用复制方式的其他工具，应用只处理已核实的受管副本，并在移除前备份。
-- **源码快照备份**：仓库更新可以保存 ZIP、manifest 和任务日志，方便以后审计或回滚。从 v2.1.1 起，源码 ZIP 边下载边写入磁盘。下载可以超过 120 秒，连续 120 秒未收到新数据才会触发下载超时。
+- **源码快照备份**：仓库更新可以保存 ZIP、manifest 和任务日志，方便以后审计或回滚。从 v2.1.1 起，源码 ZIP 边下载边写入磁盘。下载可以超过 120 秒，连续 120 秒没有收到新数据时会超时。下载失败保留旧快照。
 - **凭据存储**：应用托管的 GitHub token 存在 macOS Keychain，不写入 SQLite、manifest 或任务日志。用户自行粘贴到提示词和备注中的秘密不属于这一保证。
 
 ### 隐私与分享
@@ -136,7 +138,7 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 1. 在 GitHub 工作台手动添加需要管理的 GitHub 账号。
 2. 从对应账号的仓库目录或 Starred 列表中追踪仓库；私仓请从持有权限的账号目录加入。
 3. 在“技能”页检查识别出的 Skill、来源路径和版本。
-4. 按[快速上手](#v200-快速上手)选择工具或导出项目。分享前检查 ZIP 里的脚本和明文内容。如果显示「保存结果待核实」，先检查所选位置再重试。
+4. 按[技能快速上手](#技能快速上手)选择工具或导出项目。分享前检查 ZIP 里的脚本和明文内容。如果显示「保存结果待核实」，先检查所选位置再重试。
 
 ### 数据位置
 
@@ -202,7 +204,7 @@ Cargo fmt、Clippy `-D warnings`、Rust tests 和 Git diff 检查。`CI / verify
 
 这种包可以挂载、复制到 `/Applications` 并本机验证，但不是 Apple notarized 公开安装包。首次打开时，macOS 可能提示无法验证开发者；测试用户需要右键打开，或在“系统设置 -> 隐私与安全性”里选择“仍要打开”。安装测试包时请注意：
 
-1. 在 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest) 核对正式版本并下载对应的 `aarch64.dmg`。升级到 2.0.0 前先完成[备份和升级检查](docs/releases/v2.0.0.md)。
+1. 在 [GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest) 核对正式版本，下载对应的 `aarch64.dmg` 并核验 SHA-256。升级前先备份应用和资料。从 1.x 升级时请查看[备份和升级检查](docs/releases/v2.0.0.md)。
 2. 双击打开 DMG，把 `Skill Repo Tracker.app` 拖入 `/Applications`。
 3. 首次启动如果提示“无法验证开发者”或类似安全提示，请在 Finder 里右键这个 App，选择“打开”，再在弹窗中确认“打开”。
 4. 如果右键打开仍被拦截，请进入“系统设置 -> 隐私与安全性”，在底部找到被拦截的 Skill Repo Tracker，点击“仍要打开”。
@@ -235,9 +237,11 @@ Skill Repo Tracker 备份的是当前 GitHub ref 的源码 ZIP 快照。这样�
 
 Skill Repo Tracker is a local-first macOS app for people who install, update, and publish AI Skills across multiple tools.
 
-### Repository checks in v2.1.0
+### Repository checks, scans and backups
 
-Use the GitHub list or leave Ref blank to follow the default branch if the original disappears. Checks log both branch names. Enter a Ref to pin it. Checks read the remote revision only. Choose **Scan contents** to update the Skill, plugin and README index. Backups download the archive separately and retain historical snapshots.
+Add a repository from the GitHub list or leave Ref blank to keep tracking the original branch while it works. If a check confirms that branch is gone, the app switches to the same repository’s new default branch and logs both names. Enter a Ref to pin it. Snapshots and project references stay with the old branch. Scan and back up the new branch separately.
+
+Checks read repository metadata and the latest commit. When you see **Scan needed**, choose **Scan contents** to update the Skill, plugin and README index. Backups download the source ZIP separately. They skip archived records, repositories with backups disabled and repositories that failed their last check. If an Agent reports an unknown outcome for a large backup, [check tasks and backup history](docs/workspace-agent.md#失败处理与边界) before retrying.
 
 ### Skills quick start
 
@@ -289,7 +293,7 @@ GitHub tokens stay in Keychain. In v1.4.0, vault records and attachments use a s
 - Copy the original prompt body, export one prompt as UTF-8 Markdown, or export a safe, shareable batch ZIP that can be preflighted and imported. Tags match by normalized text and missing local tags are created automatically.
 - Recognize common plugin install entries from READMEs or plugin manifests and connect them back to their repository and Skills. This identifies install entries; it does not run installation.
 - Manage multiple manually added GitHub accounts, including personal public repositories, private repositories, Starred repositories, and tracked repositories.
-- Back up repository source ZIPs. Starting in v2.1.1, backups stream to disk and can take longer than 120 seconds. The download times out after 120 consecutive seconds without new data.
+- Back up repository source ZIPs. Starting in v2.1.1, backups stream to disk and can take longer than 120 seconds. The download times out after 120 consecutive seconds without new data. A failed download leaves earlier snapshots intact.
 - Keep one shared local note for the same GitHub repository across the GitHub workbench and tracked repository view, plus notes for Skills and plugin entries.
 - To transfer data to another Mac, use the default v1 JSON or include prompts and tags in a v2 `.srtmigration` package. Both omit project lists, link ownership, Skill files, the vault and app-managed GitHub tokens. Check note conflicts before importing. Prompts are exported in plaintext, including any secrets pasted into them.
 - Install and update Skills without silently overwriting local edits.
@@ -327,7 +331,7 @@ This is suitable for GitHub Release test assets that users manually allow throug
 
 Install notes for the downloaded DMG:
 
-1. Check the version on the [latest GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest) and download its `aarch64.dmg`. Before upgrading to 2.0.0, follow the [backup and upgrade checks](docs/releases/v2.0.0.md).
+1. Check the version on the [latest GitHub Release](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest), download its `aarch64.dmg` and verify the SHA-256 checksum. Back up your app and data before upgrading. If you use 1.x, follow the [backup and upgrade checks](docs/releases/v2.0.0.md).
 2. Open the DMG and drag `Skill Repo Tracker.app` into `/Applications`.
 3. On first launch, macOS may block the app because it is ad-hoc signed. Control-click the app in Finder, choose Open, then confirm Open.
 4. If it is still blocked, open System Settings -> Privacy & Security and choose Open Anyway for Skill Repo Tracker.
