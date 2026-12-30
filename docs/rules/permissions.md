@@ -35,7 +35,7 @@ ADR 0018 只增加独立的 DeepSeek HTTPS POST 和密钥条目。仅主动连�
 | 类型 | 当前允许范围 | 变更要求 |
 |---|---|---|
 | Tauri commands | `src-tauri/src/lib.rs` 注册清单 | 输入校验、负向测试、PR 声明 |
-| GitHub 网络 host | `api.github.com`、`github.com`、ZIP 重定向 `codeload.github.com` | 仅经唯一 hardened `ReqwestGithubHttpAdapter`；只允许 HTTPS，固定连接 10 秒；普通 API 完整请求 30 秒、源码 ZIP 完整请求 120 秒；禁止跳过证书校验、代理或 DNS override；未登记的 raw client/send site 直接失败；禁止 `std`/Tokio socket、其他 HTTP transport 与 `curl` 等网络 CLI 绕过；重定向 host/次数 fail-closed；用户价值、最小 host、CSP 更新 |
+| GitHub 网络 host | `api.github.com`、`github.com`、ZIP 重定向 `codeload.github.com` | 仅经唯一 hardened `ReqwestGithubHttpAdapter`；只允许 HTTPS，固定连接 10 秒；普通 API 完整请求 30 秒、源码 ZIP 等待响应及连续无有效数据的上限均为 120 秒，不设整包总时限；禁止跳过证书校验、代理或 DNS override；未登记的 raw client/send site 直接失败；禁止 `std`/Tokio socket、其他 HTTP transport 与 `curl` 等网络 CLI 绕过；重定向 host/次数 fail-closed；用户价值、最小 host、CSP 更新 |
 | 文件目录 | 数据库目录、备份根、Skill 主库、用户显式选择的导入/工具目标 | 特权操作用稳定 ID；显式 path 后端重验类型、范围并 canonicalize；生产 Rust 的 `std::fs`、`File`、`OpenOptions`、`DirBuilder::create`、`rusqlite::Connection::{open,open_with_flags}`、`libc` 文件原语和 `Command` path intent 必须逐调用点登记，新增点同时说明目录归属、失败回滚与用户价值；`DirBuilder` 只接受静态绑定的 `new → recursive(true) → create(path)`，`open_in_memory` 不访问目录、不占 path surface |
 | GitHub Keychain | service 固定为 `Skill Repo Tracker`；account 仅 `github-token` 与 `github-account-token:github:<slug>` | 不落盘；只能经 `SystemKeychain` 的单一构造 seam，service、account 派生和字符集由 surface budget 精确校验 |
 | macOS entitlement | `src-tauri/entitlements.plist` 的现有最小集合，按完整 canonical key/value 登记 | boolean、array、nested dict 任一值变化都视为权限面变化；新 ADR、人工安全审查 |

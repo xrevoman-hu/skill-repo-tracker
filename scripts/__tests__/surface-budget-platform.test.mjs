@@ -624,7 +624,8 @@ test("Rust discovery ignores comment and string decoys but rejects duplicate or 
       /redirect host allowlist must enforce/,
     );
 
-    const clientBuilderMutations = [
+    const readTimeout = ".read_timeout(GITHUB_ARCHIVE_IDLE_TIMEOUT)";
+    const transportPolicyMutations = [
       [
         "system proxy enabled",
         (source) => source.replace(".no_proxy()", ""),
@@ -633,9 +634,19 @@ test("Rust discovery ignores comment and string decoys but rejects duplicate or 
         "missing connect timeout",
         (source) => source.replace(".connect_timeout(GITHUB_CONNECT_TIMEOUT)", ""),
       ],
+      ["missing archive idle timeout", (source) => source.replace(readTimeout, "")],
       [
-        "missing request timeout",
-        (source) => source.replace(".timeout(GITHUB_REQUEST_TIMEOUT)", ""),
+        "total deadline on all downloads",
+        (source) => source.replace(readTimeout, readTimeout + ".timeout(GITHUB_REQUEST_TIMEOUT)"),
+      ],
+      [
+        "missing API request timeout",
+        (source) => source.replace("*request.timeout_mut() = Some(GITHUB_REQUEST_TIMEOUT);", ""),
+      ],
+      ["deadline applied to ZIP only", (source) => source.replace("sink.is_none()", "sink.is_some()")],
+      [
+        "request timeout cleared before sending",
+        (source) => source.replace("self.0.execute(request)", "*request.timeout_mut() = None; $&"),
       ],
       ["HTTP allowed", (source) => source.replace(".https_only(true)", ".https_only(false)")],
       [
@@ -660,7 +671,7 @@ test("Rust discovery ignores comment and string decoys but rejects duplicate or 
         ),
       ],
     ];
-    for (const [name, mutate] of clientBuilderMutations) {
+    for (const [name, mutate] of transportPolicyMutations) {
       writeFileSync(adapterPath, mutate(baselineAdapter));
       assert.throws(
         () => discoverRepositorySurface(root),

@@ -1,7 +1,6 @@
 use crate::{
     adapters::{
-        GithubHttpAdapter, GithubHttpResponse, GITHUB_ARCHIVE_REQUEST_TIMEOUT,
-        GITHUB_REQUEST_TIMEOUT, GITHUB_TIMEOUT_PREFIX,
+        GithubHttpAdapter, GithubHttpResponse, GITHUB_REQUEST_TIMEOUT, GITHUB_TIMEOUT_PREFIX,
     },
     classify_github_rejection, github_account_id_for_login, github_account_token_key, headers,
     scopes_from_headers, truncate_preview, utc_now, AppError, GithubAccountRecord,
@@ -179,16 +178,56 @@ pub(super) async fn download_zip(
     token: Option<&str>,
     auth: &str,
 ) -> Result<Vec<u8>, AppError> {
-    let url = format!("https://api.github.com/repos/{owner}/{repo}/zipball/{sha}");
-    let response = send_request_with_timeout(
-        transport,
-        Method::GET,
-        url,
-        headers(token),
-        "源码 ZIP 下载失败。",
-        GITHUB_ARCHIVE_REQUEST_TIMEOUT,
-    )
+    let mut bytes = Vec::new();
+    download_zip_into(transport, owner, repo, sha, token, auth, |chunk| {
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })
     .await?;
+    Ok(bytes)
+}
+
+pub(super) async fn download_zip_into(
+    transport: &dyn GithubHttpAdapter,
+    owner: &str,
+    repo: &str,
+    sha: &str,
+    token: Option<&str>,
+    auth: &str,
+    mut write: impl FnMut(&[u8]) -> Result<(), AppError> + Send,
+) -> Result<(), AppError> {
+    let message = "源码 ZIP 下载失败。";
+    let url = format!("https://api.github.com/repos/{owner}/{repo}/zipball/{sha}");
+    let url = reqwest::Url::parse(&url)
+        .map_err(|error| AppError::with_details("github_network", message, error.to_string()))?;
+    let mut request = reqwest::Request::new(Method::GET, url);
+    *request.headers_mut() = headers(token);
+
+    // No request-wide deadline. The adapter times out waiting for headers and
+    // each subsequent nonempty chunk. Keep local I/O errors distinct from HTTP.
+    let mut received = false;
+    let mut write_error = None;
+    let mut sink = |chunk: &[u8]| {
+        received |= !chunk.is_empty();
+        write(chunk).map_err(|error| {
+            write_error = Some(error);
+            "archive destination failed".to_string()
+        })
+    };
+    let result = transport
+        .execute_into(request, usize::MAX, Some(&mut sink))
+        .await;
+    if let Some(error) = write_error {
+        return Err(error);
+    }
+    let response = result.map_err(|error| {
+        let code = if error.starts_with(GITHUB_TIMEOUT_PREFIX) {
+            "github_timeout"
+        } else {
+            "github_network"
+        };
+        AppError::with_details(code, message, error)
+    })?;
     if !matches!(response.status, 200..=299) {
         if matches!(response.status, 401 | 403 | 429) {
             return Err(rejection_error(&response, auth));
@@ -199,11 +238,11 @@ pub(super) async fn download_zip(
             response.status.to_string(),
         ));
     }
-    let bytes = response_body(response, "github_network", "源码 ZIP 读取失败。")?;
-    if bytes.is_empty() {
+    response_body(response, "github_network", "源码 ZIP 读取失败。")?;
+    if !received {
         return Err(AppError::new("zip_empty", "ZIP 文件大小为 0。"));
     }
-    Ok(bytes)
+    Ok(())
 }
 
 // Only offer short branch names that can be passed back to GitHub as an

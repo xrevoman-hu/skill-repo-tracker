@@ -1554,6 +1554,11 @@
         "purpose": "Existing descriptor-level filesystem primitive in identity_at; additions require path-boundary and rollback review."
       },
       {
+        "id": "src-tauri/src/backup_fs.rs:libc::fstatat:matches_file_at#1",
+        "status": "active",
+        "purpose": "Compare the partial ZIP inode relative to the held backup directory without following symlinks before publishing or cleaning up."
+      },
+      {
         "id": "src-tauri/src/backup_fs.rs:libc::mkdirat:mkdir_at#1",
         "status": "active",
         "purpose": "Existing descriptor-level filesystem primitive in mkdir_at; additions require path-boundary and rollback review."
@@ -2109,6 +2114,11 @@
         "id": "src-tauri/src/backup_fs.rs:Path::is_dir:identity_from_metadata#1",
         "status": "active",
         "purpose": "Existing path metadata query in identity_from_metadata; additions require path-intent and trust-boundary review."
+      },
+      {
+        "id": "src-tauri/src/backup_fs.rs:Path::metadata:matches_file_at#1",
+        "status": "active",
+        "purpose": "Verify the held ZIP file before publication or cleanup. An unconfirmed replacement is left untouched."
       },
       {
         "id": "src-tauri/src/backup_paths.rs:Path::canonicalize:resolve_backup_folder#1",

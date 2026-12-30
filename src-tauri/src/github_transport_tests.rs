@@ -110,6 +110,26 @@ fn zip_download_preserves_non_utf8_bytes() {
 }
 
 #[test]
+fn archive_destination_failure_keeps_the_local_error() {
+    let transport = FakeGithubHttp::responding([GithubHttpResponse {
+        status: 200,
+        headers: HeaderMap::new(),
+        body: Ok(vec![0x50, 0x4b]),
+    }]);
+    let error = tauri::async_runtime::block_on(super::download_zip_into(
+        &transport,
+        "example-org",
+        "example",
+        "example-sha",
+        None,
+        "anonymous",
+        |_| Err(crate::AppError::new("backup_zip_write_failed", "disk full")),
+    ))
+    .unwrap_err();
+    assert_eq!(error.code, "backup_zip_write_failed");
+}
+
+#[test]
 fn archive_download_extends_only_the_archive_request_timeout() {
     let archive = FakeGithubHttp::responding([GithubHttpResponse {
         status: 200,
@@ -127,10 +147,9 @@ fn archive_download_extends_only_the_archive_request_timeout() {
     ))
     .unwrap();
 
-    assert_eq!(
-        archive.requests()[0].timeout,
-        Some(Duration::from_secs(120))
-    );
+    // A request deadline includes the entire response body. The archive
+    // transport must bound inactivity instead, even after a slow redirect.
+    assert_eq!(archive.requests()[0].timeout, None);
 
     let api = FakeGithubHttp::responding([GithubHttpResponse {
         status: 200,

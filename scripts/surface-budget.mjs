@@ -379,10 +379,16 @@ function externalHosts(source) {
     ".no_proxy()" +
     ".redirect(redirect)" +
     ".connect_timeout(GITHUB_CONNECT_TIMEOUT)" +
-    ".timeout(GITHUB_REQUEST_TIMEOUT)" +
+    ".read_timeout(GITHUB_ARCHIVE_IDLE_TIMEOUT)" +
     ".https_only(true)" +
     ".build().expect();" +
     "Self(client)}";
+  // Only buffered API requests get a total deadline. Streaming ZIPs use the
+  // client's idle timeout, so reject a later override on the shared send path.
+  const executeInto = adapterImplBody.split(/\bfn\s+execute_into\b[^{]*\{/);
+  const expectedRequestPolicy =
+    "ifsink.is_none(){*request.timeout_mut()=Some(GITHUB_REQUEST_TIMEOUT);}" +
+    "if!github_request_allowed(request.url()){";
   if (
     redirectClosingBrace < 0 ||
     redirectBody !== expectedRedirectBody ||
@@ -393,6 +399,9 @@ function externalHosts(source) {
     defaultImplBody.replace(/\s+/g, "") !== expectedDefaultImpl ||
     (defaultImplBody.match(/\bgithub_redirect_allowed\b/g) ?? []).length !== 1 ||
     (adapterImplBody.match(/\bgithub_request_allowed\b/g) ?? []).length !== 1 ||
+    executeInto.length !== 2 ||
+    !executeInto[1].replace(/\s+/g, "").startsWith(expectedRequestPolicy) ||
+    (adapterImplBody.match(/\btimeout_mut\b/g) ?? []).length !== 1 ||
     clientBuilders.length !== 1 ||
     clientBuilders[0][0] !== "reqwest::Client::builder(" ||
     rawExecuteSites.length !== 1 ||

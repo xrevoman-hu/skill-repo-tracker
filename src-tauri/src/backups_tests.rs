@@ -54,6 +54,52 @@ fn rapid_backup_directories_are_unique_and_never_reuse_existing_content() {
 }
 
 #[test]
+fn streamed_zip_is_partial_until_complete_and_failure_discards_only_that_transfer() {
+    let root = tempfile::tempdir().unwrap();
+    let mut directory = super::create_backup_directory(root.path()).unwrap();
+    let path = directory.path().to_path_buf();
+    let partial = path.join("source.zip.partial");
+    let published = path.join("source.zip");
+    let zip = tauri::async_runtime::block_on(directory.stream_zip("source.zip", async |zip| {
+        zip.write_chunk(b"first")?;
+        assert_eq!(std::fs::read(&partial).unwrap(), b"first");
+        assert!(!published.exists());
+        zip.write_chunk(b"-second")
+    }))
+    .unwrap();
+    assert_eq!(zip.path, published);
+    assert_eq!(zip.size_bytes, 12);
+    assert_eq!(zip.sha256, crate::sha256_hex(b"first-second"));
+    assert!(!partial.exists());
+    let failure = tauri::async_runtime::block_on(directory.stream_zip("next.zip", async |zip| {
+        zip.write_chunk(b"incomplete")?;
+        Err(crate::AppError::new("github_timeout", "stalled"))
+    }));
+    assert_eq!(failure.err().unwrap().code, "github_timeout");
+    assert!(!path.join("next.zip.partial").exists());
+    assert!(!path.join("next.zip").exists());
+    assert_eq!(std::fs::read(published).unwrap(), b"first-second");
+}
+
+#[test]
+fn replaced_partial_is_neither_published_nor_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let mut directory = super::create_backup_directory(root.path()).unwrap();
+    let path = directory.path().to_path_buf();
+    let partial = path.join("source.zip.partial");
+    let result = tauri::async_runtime::block_on(directory.stream_zip("source.zip", async |zip| {
+        zip.write_chunk(b"first")?;
+        std::fs::rename(&partial, path.join("moved")).unwrap();
+        std::fs::write(&partial, b"other file").unwrap();
+        zip.write_chunk(b"second")
+    }));
+    assert_eq!(result.err().unwrap().code, "backup_ownership_changed");
+    drop(directory);
+    assert!(!path.join("source.zip").exists());
+    assert_eq!(std::fs::read(partial).unwrap(), b"other file");
+}
+
+#[test]
 fn duplicate_zip_name_never_deletes_the_first_published_file() {
     let root = tempfile::tempdir().unwrap();
     let mut directory = super::create_backup_directory(root.path()).unwrap();

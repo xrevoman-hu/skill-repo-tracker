@@ -234,6 +234,28 @@ pub(crate) fn entry_exists_at(directory: &File, name: &str) -> io::Result<bool> 
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn matches_file_at(directory: &File, name: &str, file: &File) -> io::Result<bool> {
+    let name = relative_name(name)?;
+    let held = file.metadata()?;
+    let mut stat = MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: directory is held open, name is NUL-terminated and stat is writable.
+    let result = unsafe {
+        libc::fstatat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fstatat initialized stat after returning success.
+    let entry = unsafe { stat.assume_init() };
+    Ok(entry.st_dev as u64 == held.dev() && entry.st_ino == held.ino())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

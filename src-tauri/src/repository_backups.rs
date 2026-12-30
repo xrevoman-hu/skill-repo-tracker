@@ -3,9 +3,9 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::{
-    api_err, backups, download_zip, expand_tilde, fetch_remote_info, format_error_for_log,
+    api_err, backups, expand_tilde, fetch_remote_info, format_error_for_log,
     github_auth_configured, insert_failed_task, load_repositories, load_repository, path_string,
-    settings_from_db, sha256_hex, ui_repository, utc_now, ApiResponse, AppError, AppState,
+    settings_from_db, ui_repository, utc_now, ApiResponse, AppError, AppState,
     BackupRepositoriesRequest, CommandResult, RepoRecord, UiRepository, UiTask,
 };
 
@@ -175,86 +175,83 @@ pub(super) async fn backup_repositories_inner(
         )
         .await
         {
-            Ok(remote) => match download_zip(
-                state.adapters.github.as_ref(),
-                &remote.owner,
-                &remote.repo,
-                &remote.sha,
-                auth.token(),
-                auth.label(),
-            )
-            .await
-            {
-                Ok(bytes) => {
-                    // A concurrent check or branch switch may invalidate this download.
-                    match backup_still_eligible(state, &repo.id) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            log.push(format!("skip {}: no longer eligible for backup", repo.name));
-                            continue;
+            Ok(remote) => {
+                let file_name = backups::safe_zip_name(
+                    &repo.id,
+                    &remote.full_name,
+                    &remote.resolved_ref,
+                    &remote.sha,
+                );
+                let result = backup_directory
+                    .stream_zip(&file_name, async |zip| {
+                        crate::github_transport::download_zip_into(
+                            state.adapters.github.as_ref(),
+                            &remote.owner,
+                            &remote.repo,
+                            &remote.sha,
+                            auth.token(),
+                            auth.label(),
+                            |chunk| zip.write_chunk(chunk),
+                        )
+                        .await?;
+                        // A concurrent check or branch switch may invalidate the download.
+                        if !backup_still_eligible(state, &repo.id)? {
+                            return Err(AppError::new(
+                                "backup_ineligible",
+                                "仓库已不符合备份条件。",
+                            ));
                         }
-                        Err(error) => return Ok(api_err(error)),
+                        Ok(())
+                    })
+                    .await;
+                match result {
+                    Ok(zip) => {
+                        let path = path_string(&zip.path);
+                        log.push(format!("download {path}"));
+                        log.push(format!("compute sha256: {}", zip.sha256));
+                        manifest_items.push(serde_json::json!({
+                            "repo_id": repo.id,
+                            "repo": remote.full_name,
+                            "ref": remote.resolved_ref,
+                            "resolved_sha": remote.sha,
+                            "zip_path": path,
+                            "size_bytes": zip.size_bytes,
+                            "account_epoch": epoch,
+                            "sha256": zip.sha256
+                        }));
+                        successful_repo_updates.push(backups::SuccessfulBackupUpdate {
+                            repo_id: repo.id.clone(),
+                            expected_remote_sha: repo.remote_sha.clone(),
+                            expected_created_at: repo.created_at.clone(),
+                            expected_account_epoch: epoch,
+                            sha: remote.sha,
+                            path,
+                        });
                     }
-                    let sha256 = sha256_hex(&bytes);
-                    let file_name = backups::safe_zip_name(
-                        &repo.id,
-                        &remote.full_name,
-                        &remote.resolved_ref,
-                        &remote.sha,
-                    );
-                    match backup_directory.write_zip(&file_name, &bytes) {
-                        Ok(final_path) => {
-                            log.push(format!("download {}", path_string(&final_path)));
-                            log.push(format!("compute sha256: {sha256}"));
-                            manifest_items.push(serde_json::json!({
-                                "repo_id": repo.id,
-                                "repo": remote.full_name,
-                                "ref": remote.resolved_ref,
-                                "resolved_sha": remote.sha,
-                                "zip_path": path_string(&final_path),
-                                "size_bytes": bytes.len(),
-                                "account_epoch":epoch,
-                                "sha256": sha256
-                            }));
-                            successful_repo_updates.push(backups::SuccessfulBackupUpdate {
-                                repo_id: repo.id.clone(),
-                                expected_remote_sha: repo.remote_sha.clone(),
-                                expected_created_at: repo.created_at.clone(),
-                                expected_account_epoch: epoch,
-                                sha: remote.sha,
-                                path: path_string(&final_path),
-                            });
-                        }
-                        Err(error)
-                            if matches!(
-                                error.code.as_str(),
-                                "backup_ownership_changed" | "backup_cleanup_failed"
-                            ) =>
-                        {
-                            return Ok(api_err(error));
-                        }
-                        Err(error) => {
-                            manifest_failures.push(serde_json::json!({
-                                "repo_id": repo.id,
-                                "repo": repo.name,
-                                "error": error.message.clone()
-                            }));
-                            log.push(format_error_for_log(&repo.name, &error));
-                        }
+                    Err(error) if error.code == "backup_ineligible" => {
+                        log.push(format!("skip {}: no longer eligible for backup", repo.name));
+                    }
+                    Err(error)
+                        if matches!(
+                            error.code.as_str(),
+                            "backup_ownership_changed" | "backup_cleanup_failed" | "sqlite_error"
+                        ) =>
+                    {
+                        return Ok(api_err(error));
+                    }
+                    Err(error) => {
+                        manifest_failures.push(serde_json::json!({
+                            "repo_id": repo.id,
+                            "repo": repo.name,
+                            "error": error.message
+                        }));
+                        log.push(format_error_for_log(
+                            &format!("{} download", repo.name),
+                            &error,
+                        ));
                     }
                 }
-                Err(error) => {
-                    manifest_failures.push(serde_json::json!({
-                        "repo_id": repo.id,
-                        "repo": repo.name,
-                        "error": error.message
-                    }));
-                    log.push(format_error_for_log(
-                        &format!("{} download", repo.name),
-                        &error,
-                    ));
-                }
-            },
+            }
             Err(error) => {
                 manifest_failures.push(serde_json::json!({
                     "repo_id": repo.id,

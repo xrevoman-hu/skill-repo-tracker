@@ -20,6 +20,7 @@ import {
   emptyCategories,
   expectedTauriSecurity,
   minimalTauriConfig,
+  writeGithubAdapterFixture,
   writeMinimalSurfaceRepository,
 } from "./surface-budget-fixtures.mjs";
 
@@ -349,41 +350,7 @@ test("repository discovery inventories every governed production surface", () =>
         ),
       ),
     );
-    writeFileSync(
-      path.join(root, "src-tauri/src/adapters.rs"),
-      `
-        struct ReqwestGithubHttpAdapter(reqwest::Client);
-        fn github_request_allowed(url: &reqwest::Url) -> bool {
-          url.scheme() == "https" && matches!(url.host_str(), Some("api.github.com" | "codeload.github.com"))
-        }
-        fn github_redirect_allowed(url: &reqwest::Url, previous_redirects: usize) -> bool {
-          previous_redirects < MAX_GITHUB_REDIRECTS && github_request_allowed(url)
-        }
-        impl Default for ReqwestGithubHttpAdapter {
-          fn default() -> Self {
-            let redirect = reqwest::redirect::Policy::custom(|attempt| {
-              let previous_redirects = attempt.previous().len().saturating_sub(1);
-              if github_redirect_allowed(attempt.url(), previous_redirects) { attempt.follow() } else { attempt.error("blocked") }
-            });
-            let client = reqwest::Client::builder()
-              .no_proxy()
-              .redirect(redirect)
-              .connect_timeout(GITHUB_CONNECT_TIMEOUT)
-              .timeout(GITHUB_REQUEST_TIMEOUT)
-              .https_only(true)
-              .build()
-              .expect("valid test client");
-            Self(client)
-          }
-        }
-        impl GithubHttpAdapter for ReqwestGithubHttpAdapter {
-          fn execute(&self, request: reqwest::Request) {
-            if !github_request_allowed(request.url()) { return; }
-            self.0.execute(request);
-          }
-        }
-      `,
-    );
+    writeGithubAdapterFixture(root, ["api.github.com", "codeload.github.com"]);
     writeFileSync(
       path.join(root, "src/App.tsx"),
       `

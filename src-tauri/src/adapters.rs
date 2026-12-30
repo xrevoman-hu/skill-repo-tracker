@@ -104,33 +104,51 @@ impl CredentialStore for SystemKeychain {
     }
 }
 
+pub(super) type ArchiveSink<'a> = dyn FnMut(&[u8]) -> Result<(), String> + Send + 'a;
+
 pub(super) trait GithubHttpAdapter: Send + Sync {
     fn execute(&self, request: reqwest::Request) -> GithubHttpFuture<'_>;
 
-    fn execute_bounded(&self, request: reqwest::Request, max_bytes: usize) -> GithubHttpFuture<'_> {
-        // In-memory fixtures already hold the body. The network implementation
-        // applies this same bound incrementally while reading each chunk.
+    fn execute_into<'a>(
+        &'a self,
+        request: reqwest::Request,
+        max_bytes: usize,
+        sink: Option<&'a mut ArchiveSink<'_>>,
+    ) -> GithubHttpFuture<'a> {
+        // Test adapters supply complete bodies. The network adapter enforces the
+        // same limit before forwarding each chunk to the caller.
         Box::pin(async move {
             let mut response = Self::execute(self, request).await?;
-            if response
-                .body
-                .as_ref()
-                .is_ok_and(|bytes| bytes.len() > max_bytes)
-            {
-                response.body = Err("GitHub response exceeds the selected limit".into());
-            }
+            response.body = response.body.and_then(|bytes| {
+                if bytes.len() > max_bytes {
+                    return Err("GitHub response exceeds the selected limit".into());
+                }
+                if let Some(write) = sink.filter(|_| matches!(response.status, 200..=299)) {
+                    write(&bytes)?;
+                    return Ok(Vec::new());
+                }
+                Ok(bytes)
+            });
             Ok(response)
         })
     }
 }
 
-// Only the new skill acquisition flow opts into a per-operation source limit.
-// Tracking and full repository backups retain their existing transport policy.
+// The size limit belongs to one skill operation, never to the shared client.
 pub(super) struct SkillArchiveTransport<'a>(pub &'a dyn GithubHttpAdapter, pub usize);
 
 impl GithubHttpAdapter for SkillArchiveTransport<'_> {
     fn execute(&self, request: reqwest::Request) -> GithubHttpFuture<'_> {
-        self.0.execute_bounded(request, self.1)
+        self.0.execute_into(request, self.1, None)
+    }
+
+    fn execute_into<'a>(
+        &'a self,
+        request: reqwest::Request,
+        max_bytes: usize,
+        sink: Option<&'a mut ArchiveSink<'_>>,
+    ) -> GithubHttpFuture<'a> {
+        self.0.execute_into(request, max_bytes.min(self.1), sink)
     }
 }
 
@@ -168,7 +186,7 @@ pub(super) async fn deepseek_post(
 const MAX_GITHUB_REDIRECTS: usize = 5;
 pub(super) const GITHUB_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const GITHUB_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-pub(super) const GITHUB_ARCHIVE_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const GITHUB_ARCHIVE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 pub(super) const GITHUB_TIMEOUT_PREFIX: &str = "github_request_timeout: ";
 
 fn github_request_allowed(url: &reqwest::Url) -> bool {
@@ -197,7 +215,7 @@ impl Default for ReqwestGithubHttpAdapter {
             .no_proxy()
             .redirect(redirect)
             .connect_timeout(GITHUB_CONNECT_TIMEOUT)
-            .timeout(GITHUB_REQUEST_TIMEOUT)
+            .read_timeout(GITHUB_ARCHIVE_IDLE_TIMEOUT)
             .https_only(true)
             .build()
             .expect("GitHub HTTP client configuration must be valid");
@@ -207,10 +225,18 @@ impl Default for ReqwestGithubHttpAdapter {
 
 impl GithubHttpAdapter for ReqwestGithubHttpAdapter {
     fn execute(&self, request: reqwest::Request) -> GithubHttpFuture<'_> {
-        self.execute_bounded(request, usize::MAX)
+        self.execute_into(request, usize::MAX, None)
     }
 
-    fn execute_bounded(&self, request: reqwest::Request, max_bytes: usize) -> GithubHttpFuture<'_> {
+    fn execute_into<'a>(
+        &'a self,
+        mut request: reqwest::Request,
+        max_bytes: usize,
+        sink: Option<&'a mut ArchiveSink<'_>>,
+    ) -> GithubHttpFuture<'a> {
+        if sink.is_none() {
+            *request.timeout_mut() = Some(GITHUB_REQUEST_TIMEOUT);
+        }
         if !github_request_allowed(request.url()) {
             let host = request.url().host_str().unwrap_or("<unknown>").to_string();
             return Box::pin(async move {
@@ -225,7 +251,7 @@ impl GithubHttpAdapter for ReqwestGithubHttpAdapter {
                     error.to_string()
                 }
             })?;
-            Ok(collect_github_response(response, max_bytes).await)
+            Ok(collect_github_response(response, max_bytes, sink).await)
         })
     }
 }
@@ -233,25 +259,68 @@ impl GithubHttpAdapter for ReqwestGithubHttpAdapter {
 async fn collect_github_response(
     mut response: reqwest::Response,
     max_bytes: usize,
+    sink: Option<&mut ArchiveSink<'_>>,
 ) -> GithubHttpResponse {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let body = async {
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| github_body_error(e.is_timeout(), &e.to_string()))?
-        {
-            if body.len().saturating_add(chunk.len()) > max_bytes {
-                return Err("GitHub response exceeds the selected limit".to_string());
+    let mut body = Vec::new();
+    // Rejections must be classified, never written into the ZIP.
+    let success = matches!(status, 200..=299);
+    let limit = if !success && sink.is_some() {
+        max_bytes.min(64 * 1024)
+    } else {
+        max_bytes
+    };
+    let mut sink = sink.filter(|_| success);
+    let result = copy_github_body(
+        async move || {
+            response
+                .chunk()
+                .await
+                .map_err(|e| github_body_error(e.is_timeout(), &e.to_string()))
+        },
+        |chunk| match &mut sink {
+            Some(write) => write(chunk),
+            None => {
+                body.extend_from_slice(chunk);
+                Ok(())
             }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
-    }
+        },
+        limit,
+        GITHUB_ARCHIVE_IDLE_TIMEOUT,
+    )
     .await;
-    github_http_response(status, headers, body)
+    github_http_response(status, headers, result.map(|_| body))
+}
+
+async fn copy_github_body<B: AsRef<[u8]>>(
+    mut next: impl AsyncFnMut() -> Result<Option<B>, String>,
+    mut write: impl FnMut(&[u8]) -> Result<(), String> + Send,
+    mut remaining: usize,
+    idle: Duration,
+) -> Result<(), String> {
+    loop {
+        // Empty frames do not count as progress. A new wait begins only after
+        // the previous nonempty chunk was accepted by the destination.
+        let chunk = tokio::time::timeout(idle, async {
+            loop {
+                match next().await? {
+                    Some(chunk) if chunk.as_ref().is_empty() => continue,
+                    chunk => return Ok::<_, String>(chunk),
+                }
+            }
+        })
+        .await
+        .map_err(|_| format!("{GITHUB_TIMEOUT_PREFIX}idle_ms={}", idle.as_millis()))??;
+        let Some(chunk) = chunk else {
+            return Ok(());
+        };
+        let bytes = chunk.as_ref();
+        remaining = remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(|| "GitHub response exceeds the selected limit".to_string())?;
+        write(bytes)?;
+    }
 }
 
 fn github_body_error(is_timeout: bool, message: &str) -> String {
@@ -426,15 +495,87 @@ mod tests {
     }
 
     #[test]
+    fn response_streams_only_successful_archives_and_checks_limits_before_writing() {
+        let response = |status| {
+            tauri::http::Response::builder()
+                .status(status)
+                .body(b"data".to_vec())
+                .unwrap()
+                .into()
+        };
+        tauri::async_runtime::block_on(async {
+            let mut output = Vec::new();
+            let mut sink = |chunk: &[u8]| {
+                output.extend_from_slice(chunk);
+                Ok(())
+            };
+            let zip = collect_github_response(response(200), 4, Some(&mut sink)).await;
+            assert!(zip.body.unwrap().is_empty());
+            let limit = collect_github_response(response(200), 3, Some(&mut sink)).await;
+            assert!(limit.body.is_err());
+            let error = collect_github_response(response(403), 4, Some(&mut sink)).await;
+            assert_eq!(error.status, 403);
+            assert_eq!(error.body.unwrap(), b"data");
+            assert_eq!(output, b"data");
+            let api = collect_github_response(response(200), 4, None).await;
+            assert_eq!(api.body.unwrap(), b"data");
+        });
+    }
+
+    #[test]
+    fn archive_progress_renews_the_idle_budget_but_a_stall_stops_writes() {
+        tauri::async_runtime::block_on(async {
+            let mut output = Vec::new();
+            let mut chunks = [b"ab", b"cd", b"ef", b"gh", b"ij"].into_iter();
+            let idle = Duration::from_millis(100);
+            let start = std::time::Instant::now();
+            copy_github_body(
+                async || {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    Ok(chunks.next())
+                },
+                |bytes| {
+                    output.extend_from_slice(bytes);
+                    Ok(())
+                },
+                10,
+                idle,
+            )
+            .await
+            .unwrap();
+            assert!(start.elapsed() > idle);
+            assert_eq!(output, b"abcdefghij");
+
+            let mut chunks = [b"k".as_slice(), b""].into_iter();
+            let error = copy_github_body(
+                async || match chunks.next() {
+                    Some(chunk) => Ok(Some(chunk)),
+                    None => std::future::pending().await,
+                },
+                |bytes| {
+                    output.extend_from_slice(bytes);
+                    Ok(())
+                },
+                1,
+                Duration::from_millis(5),
+            )
+            .await
+            .unwrap_err();
+            assert!(error.starts_with(GITHUB_TIMEOUT_PREFIX));
+            assert_eq!(output, b"abcdefghijk");
+        });
+    }
+
+    #[test]
     fn github_client_timeout_budget_is_explicit_and_bounded() {
         assert_eq!(GITHUB_CONNECT_TIMEOUT, std::time::Duration::from_secs(10));
         assert_eq!(GITHUB_REQUEST_TIMEOUT, std::time::Duration::from_secs(30));
         assert_eq!(
-            GITHUB_ARCHIVE_REQUEST_TIMEOUT,
+            GITHUB_ARCHIVE_IDLE_TIMEOUT,
             std::time::Duration::from_secs(120)
         );
         assert!(GITHUB_CONNECT_TIMEOUT < GITHUB_REQUEST_TIMEOUT);
-        assert!(GITHUB_REQUEST_TIMEOUT < GITHUB_ARCHIVE_REQUEST_TIMEOUT);
+        assert!(GITHUB_REQUEST_TIMEOUT < GITHUB_ARCHIVE_IDLE_TIMEOUT);
     }
 
     #[test]

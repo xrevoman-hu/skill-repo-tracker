@@ -3,9 +3,9 @@
 本清单是人工验收视图，不是第二套发布脚本。唯一可执行合同、local/remote phase 和 manifest
 交接命令只维护在 [testing-release Rule](rules/testing-release.md)；这里不得复制命令。
 
-本清单适用于 [v2.1.0](releases/v2.1.0.md)，应用版本为 `2.1.0`。单服务接入的历史候选检查对应 `v1.5.0-rc.3`，
+本清单适用于 [v2.1.1](releases/v2.1.1.md)，应用版本为 `2.1.1`。单服务接入的历史候选检查对应 `v1.5.0-rc.3`，
 凭据 GUI 的历史验收仍绑定 `v1.4.0-rc.4`。详见[分版本验收记录](credential-vault.md#验收状态)。
-目标资产为 `Skill.Repo.Tracker_2.1.0_aarch64.dmg`，下载与发布状态以
+目标资产为 `Skill.Repo.Tracker_2.1.1_aarch64.dmg`，下载与发布状态以
 [Release 列表](https://github.com/xrevoman-hu/skill-repo-tracker/releases)为准。
 以下条目是验收要求，每层结果以对应执行记录为准。
 
@@ -24,6 +24,7 @@
 
 ## 2. 本地实物验收
 
+- 核对仓库备份按块写入源码 ZIP。持续收到数据的下载超过 120 秒仍可完成，连续 120 秒没有新数据时应超时。核对成功项的 ZIP、manifest 和备份记录，确认未完成的下载不会被记为成功。
 - 仓库检测只查远端版本。确认默认跟踪遇旧分支失效才自动切换，仍可用的分支和显式 Ref 保持不变，旧快照、账号、备份开关及项目引用按 [ADR 0021](adr/0021-remote-checks.md) 处理。
 
 - 使用 Rule 中唯一接口，不拆分、不替换步骤。

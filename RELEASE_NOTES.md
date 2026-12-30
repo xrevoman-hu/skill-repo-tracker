@@ -1,5 +1,13 @@
 # Release Notes
 
+## v2.1.1
+
+[说明与首次打开 / Notes and first launch](docs/releases/v2.1.1.md)
+
+仓库备份将源码 ZIP 分块写入磁盘。只要持续收到数据，下载超过 120 秒仍可继续。连续 120 秒没有新数据才会触发下载超时。
+
+Repository backups stream source ZIPs to disk. Downloads can run longer than 120 seconds as long as data keeps arriving. The download times out after 120 consecutive seconds without new data.
+
 ## v2.1.0
 
 [说明与首次打开 / Notes and first launch](docs/releases/v2.1.0.md) · [正式包与 SHA-256 / Published downloads and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases)

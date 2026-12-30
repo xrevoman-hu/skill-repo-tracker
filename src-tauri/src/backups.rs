@@ -64,6 +64,35 @@ pub(super) fn safe_zip_name(repo_id: &str, repo_name: &str, ref_name: &str, sha:
     format!("{}{suffix}", &prefix[..end])
 }
 
+pub(super) struct WrittenZip {
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+pub(super) struct ZipWriter {
+    file: File,
+    size_bytes: u64,
+    digest: Sha256,
+}
+
+fn zip_write_error(error: io::Error) -> AppError {
+    AppError::with_details(
+        "backup_zip_write_failed",
+        "源码 ZIP 写入失败。",
+        error.to_string(),
+    )
+}
+
+impl ZipWriter {
+    pub(super) fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), AppError> {
+        self.file.write_all(bytes).map_err(zip_write_error)?;
+        self.digest.update(bytes);
+        self.size_bytes += bytes.len() as u64;
+        Ok(())
+    }
+}
+
 pub(super) struct BackupDirectory {
     id: String,
     path: PathBuf,
@@ -212,7 +241,19 @@ impl BackupDirectory {
         Ok(self.path.join(file_name))
     }
 
-    pub(super) fn write_zip(&mut self, file_name: &str, bytes: &[u8]) -> Result<PathBuf, AppError> {
+    #[cfg(test)]
+    fn write_zip(&mut self, file_name: &str, bytes: &[u8]) -> Result<PathBuf, AppError> {
+        tauri::async_runtime::block_on(
+            self.stream_zip(file_name, async |zip| zip.write_chunk(bytes)),
+        )
+        .map(|zip| zip.path)
+    }
+
+    pub(super) async fn stream_zip(
+        &mut self,
+        file_name: &str,
+        transfer: impl AsyncFnOnce(&mut ZipWriter) -> Result<(), AppError>,
+    ) -> Result<WrittenZip, AppError> {
         let mut components = Path::new(file_name).components();
         if !matches!(components.next(), Some(std::path::Component::Normal(_)))
             || components.next().is_some()
@@ -224,40 +265,36 @@ impl BackupDirectory {
         }
         self.validate_identity()?;
         self.run_before_relative_io_hook();
-        let final_path = self.path.join(file_name);
         let partial_name = format!("{file_name}.partial");
-        let mut tracking_index = None;
-        let mut published = false;
-        let write_result = (|| -> Result<(), AppError> {
-            #[cfg(unix)]
-            let mut file = open_new_file_at(&self.directory, &partial_name).map_err(|error| {
-                AppError::with_details(
-                    "backup_zip_write_failed",
-                    "源码 ZIP 写入失败。",
-                    error.to_string(),
-                )
-            })?;
-            #[cfg(not(unix))]
-            let mut file = return Err(AppError::new(
-                "filesystem_unsupported",
-                "备份文件写入需要 Unix 目录描述符。",
-            ));
-            tracking_index = Some(self.created_files.len());
-            self.created_files.push(partial_name.clone());
-            file.write_all(bytes).map_err(|error| {
-                AppError::with_details(
-                    "backup_zip_write_failed",
-                    "源码 ZIP 写入失败。",
-                    error.to_string(),
-                )
-            })?;
-            file.sync_all().map_err(|error| {
-                AppError::with_details(
-                    "backup_zip_write_failed",
-                    "源码 ZIP 写入失败。",
-                    error.to_string(),
-                )
-            })?;
+        #[cfg(unix)]
+        let file = open_new_file_at(&self.directory, &partial_name).map_err(zip_write_error)?;
+        #[cfg(not(unix))]
+        let file = return Err(AppError::new(
+            "filesystem_unsupported",
+            "备份文件写入需要 Unix 目录描述符。",
+        ));
+        let index = self.created_files.len();
+        self.created_files.push(partial_name.clone());
+        let mut zip = ZipWriter {
+            file,
+            size_bytes: 0,
+            digest: Sha256::new(),
+        };
+        let downloaded = transfer(&mut zip).await;
+        // The name may have been replaced during a long download. Never
+        // publish or unlink a different file, even after a network failure.
+        #[cfg(unix)]
+        if !matches!(
+            crate::backup_fs::matches_file_at(&self.directory, &partial_name, &zip.file),
+            Ok(true)
+        ) {
+            self.created_files.remove(index);
+            return Err(self.ownership_changed("partial ZIP identity changed"));
+        }
+        let result = (|| {
+            downloaded?;
+            zip.file.sync_all().map_err(zip_write_error)?;
+            self.validate_identity()?;
             #[cfg(unix)]
             if entry_exists_at(&self.directory, file_name)? {
                 return Err(AppError::new(
@@ -266,35 +303,16 @@ impl BackupDirectory {
                 ));
             }
             #[cfg(unix)]
-            rename_at(&self.directory, &partial_name, file_name).map_err(|error| {
-                AppError::with_details(
-                    "backup_zip_write_failed",
-                    "源码 ZIP 写入失败。",
-                    error.to_string(),
-                )
-            })?;
-            published = true;
-            self.created_files[tracking_index.expect("tracked partial must exist")] =
-                file_name.to_string();
-            self.validate_identity()?;
-            Ok(())
+            rename_at(&self.directory, &partial_name, file_name).map_err(zip_write_error)?;
+            self.created_files[index] = file_name.to_string();
+            self.validate_identity()
         })();
-        if let Err(error) = write_result {
+        if let Err(error) = result {
             #[cfg(unix)]
-            if let Some(index) = tracking_index {
-                let tracked_name = if published {
-                    file_name
-                } else {
-                    partial_name.as_str()
-                };
-                match self.unlink_created_file(tracked_name) {
-                    Ok(()) => {
-                        self.created_files.remove(index);
-                    }
-                    Err(cleanup_error) if cleanup_error.kind() == io::ErrorKind::NotFound => {
-                        self.created_files.remove(index);
-                    }
-                    Err(cleanup_error) => {
+            {
+                let tracked_name = self.created_files[index].clone();
+                if let Err(cleanup_error) = self.unlink_created_file(&tracked_name) {
+                    if cleanup_error.kind() != io::ErrorKind::NotFound {
                         return Err(AppError::with_details(
                             "backup_cleanup_failed",
                             "备份写入失败，且临时文件清理未完成。",
@@ -305,10 +323,15 @@ impl BackupDirectory {
                         ));
                     }
                 }
+                self.created_files.remove(index);
             }
             return Err(error);
         }
-        Ok(final_path)
+        Ok(WrittenZip {
+            path: self.path.join(file_name),
+            size_bytes: zip.size_bytes,
+            sha256: hex::encode(zip.digest.finalize()),
+        })
     }
 
     pub(super) fn discard(mut self) -> Result<(), AppError> {

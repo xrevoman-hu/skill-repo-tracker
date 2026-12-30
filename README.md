@@ -4,7 +4,7 @@
 
 本地管理 Skills、提示词和 GitHub 仓库。Local-first Skills, prompts, and GitHub repository management for macOS.
 
-**[Apple Silicon DMG · 下载与 SHA-256 / Download and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [v2.1.0 说明 / Changes](docs/releases/v2.1.0.md) · [从 1.x 升级 / Upgrade from 1.x](docs/releases/v2.0.0.md)
+**[Apple Silicon DMG · 下载与 SHA-256 / Download and SHA-256](https://github.com/xrevoman-hu/skill-repo-tracker/releases/latest)** · [v2.1.1 说明 / Changes](docs/releases/v2.1.1.md) · [从 1.x 升级 / Upgrade from 1.x](docs/releases/v2.0.0.md)
 
 **从 1.x 升级**　如使用凭据库，先在应用内单独加密备份。退出应用和共用数据库的 MCP 服务，备份旧应用、数据库和技能目录。同机首次启动 2.0.0 会自动升级原库，无需导入或整理旧技能。回退到 1.5.0 时要同时恢复旧应用和升级前的数据库。
 
@@ -112,7 +112,7 @@ macOS 凭据界面的历史验收对应 `v1.4.0-rc.4`。各客户端的秘密读
 - **安全安装和更新**：更新 Skill 前会检查本地内容是否被改过，避免静默覆盖你的修改。
 - **技能按需使用**。逐项链接到 Codex 或 Claude Code，也可以直接把追踪到的技能加入项目文件夹。
 - **撤回复制副本**。对使用复制方式的其他工具，应用只处理已核实的受管副本，并在移除前备份。
-- **源码快照备份**：仓库更新可以保存 ZIP、manifest 和任务日志，方便以后审计或回滚。
+- **源码快照备份**：仓库更新可以保存 ZIP、manifest 和任务日志，方便以后审计或回滚。从 v2.1.1 起，源码 ZIP 边下载边写入磁盘。下载可以超过 120 秒，连续 120 秒未收到新数据才会触发下载超时。
 - **凭据存储**：应用托管的 GitHub token 存在 macOS Keychain，不写入 SQLite、manifest 或任务日志。用户自行粘贴到提示词和备注中的秘密不属于这一保证。
 
 ### 隐私与分享
@@ -289,6 +289,7 @@ GitHub tokens stay in Keychain. In v1.4.0, vault records and attachments use a s
 - Copy the original prompt body, export one prompt as UTF-8 Markdown, or export a safe, shareable batch ZIP that can be preflighted and imported. Tags match by normalized text and missing local tags are created automatically.
 - Recognize common plugin install entries from READMEs or plugin manifests and connect them back to their repository and Skills. This identifies install entries; it does not run installation.
 - Manage multiple manually added GitHub accounts, including personal public repositories, private repositories, Starred repositories, and tracked repositories.
+- Back up repository source ZIPs. Starting in v2.1.1, backups stream to disk and can take longer than 120 seconds. The download times out after 120 consecutive seconds without new data.
 - Keep one shared local note for the same GitHub repository across the GitHub workbench and tracked repository view, plus notes for Skills and plugin entries.
 - To transfer data to another Mac, use the default v1 JSON or include prompts and tags in a v2 `.srtmigration` package. Both omit project lists, link ownership, Skill files, the vault and app-managed GitHub tokens. Check note conflicts before importing. Prompts are exported in plaintext, including any secrets pasted into them.
 - Install and update Skills without silently overwriting local edits.
